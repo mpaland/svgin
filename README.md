@@ -19,7 +19,8 @@ out of the flash memory to any display, with a few hundred bytes of RAM.
 - **Anti aliased**: exact area coverage with 256 levels, nonzero and even-odd fill rule
 - **Complete geometry**: paths with all commands, basic shapes, transformations, strokes with all caps and joins,
   dashes, linear and radial gradients, opacities, `use` and `switch`
-- **Small**: a switch for every feature, the profile for icons has about 20 KB of code
+- **Small**: a switch for every feature, the profile for icons has about 20 KB of code. And a micro renderer
+  for filled icons in 4 to 5 KB
 - **Robust**: any input is rendered without a crash, an endless loop or an access outside of its buffers. A document
   can't run code, load a resource or allocate memory. Fuzzed and tested with ASan and UBSan
 - **Tested**: with the complete W3C SVG Tiny 1.2 test suite, the pixels are the same with MSVC, GCC and clang
@@ -126,10 +127,16 @@ don't have:
 | `SVG_PROFILE_ICON`: paths, shapes, transformations, fill and stroke with a color | 26.9 KB | 20.3 KB |
 | ... and `SVG_DISABLE_SUPPORT_STROKE`: filled icons | 22.0 KB | 16.9 KB |
 | ... and `SVG_DISABLE_SUPPORT_SHAPES`, `SVG_DISABLE_SUPPORT_TRANSFORM`: filled paths | 18.8 KB | 14.7 KB |
+| `SVG_PROFILE_MICRO`: an own small renderer for the filled paths of an icon | 5.9 KB | 4.9 KB |
+| ... and `SVG_DISABLE_SUPPORT_ARC` | 4.8 KB | 4.2 KB |
 
-Cortex-M4, clang 21, without the constants of 1.5 to 5.6 KB. An icon which needs only the features of a
-configuration is rendered with exactly the same pixels by all of them. All switches with their savings are listed
-in [doc/features.md](doc/features.md#compile-time-switches).
+Cortex-M4, clang 21, without the constants of 0.2 to 5.6 KB. An icon which needs only the features of a
+configuration is rendered with exactly the same pixels by all configurations of the complete renderer. All switches
+with their savings are listed in [doc/features.md](doc/features.md#compile-time-switches).
+
+The micro profile is another renderer behind the same interface. It needs 100 bytes of RAM for an icon of 48 pixel
+and 0.9 KB of stack, and renders paths with a fill color, a fill rule and an opacity: no strokes, no shapes, no
+transformations. See [doc/features.md](doc/features.md#micro-profile) for what it takes.
 
 
 ## Configuration
@@ -141,6 +148,7 @@ see [svg_config_template.h](svg_config_template.h).
 |---|---|---|
 | `SVG_INCLUDE_CONFIG_H` | - | Include `svg_config.h` |
 | `SVG_PROFILE_ICON` | - | Small renderer for icons |
+| `SVG_PROFILE_MICRO` | - | Smallest renderer for filled icons |
 | `SVG_DISABLE_SUPPORT_...` | - | Remove a feature, see [doc/features.md](doc/features.md#compile-time-switches) |
 | `SVG_CFG_MAX_DEPTH` | 12 | Maximum nesting depth of rendered elements |
 | `SVG_CFG_GRADIENT_LUT_SIZE` | 64 | Number of colors of a gradient |
@@ -179,6 +187,7 @@ ctest --test-dir build
 | Checksums | The pixels of every document of the test suite have the same checksum with MSVC, GCC and clang |
 | Robustness | Hostile documents, the documents of the test suite truncated, mutated and with RAM buffers down to nothing |
 | Feature switches | The icon profile and the smallest renderer render icons with the same pixels, every switch compiles without a warning |
+| Micro profile | Its renderer is compared with the complete renderer and with the exact area of circles. Clipping and any size of the RAM buffer give the same pixels |
 | Constraints | The object file of the renderer is compiled without floating point registers, exceptions and RTTI, and its symbols are checked: no heap, no library |
 | Fuzzer | libFuzzer with ASan and UBSan: `cmake -DSVG_BUILD_FUZZER=ON` |
 | Benchmark | `svg_bench` prints the time of a rendering for a set of icons and for the test suite |

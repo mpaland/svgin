@@ -189,3 +189,44 @@ SVGO converts shapes and transformations into path data anyway.
 Measured for a Cortex-M4 with clang 21 and `test/freestanding.cpp`, which uses the complete public interface. The
 compiler has a large influence: clang inlines a lot with `-Os`, `-Oz` is its option for a small renderer.
 The RAM is the part of the RAM buffer which every open `g` element takes while its content is rendered.
+
+### Micro profile
+
+`SVG_PROFILE_MICRO` is a second, much smaller renderer in the same header. It has the same interface, `svg::renderer`
+and `svg::output` are used in the same way, but it renders nothing but the filled paths of an icon:
+
+| | |
+|---|---|
+| Elements | `svg`, `g`, `a` and `path`. All other elements are left out with their content |
+| Path data | All commands, absolute and relative. The ellipse of an arc is not rotated, and radii which are too small for the chord are not scaled up |
+| Properties | `fill`, `fill-rule`, `opacity`, `fill-opacity`, `color` and `display` as attributes, inherited from `g` elements. All opacities of an element and its parents are multiplied |
+| Colors | `#rgb`, `#rrggbb`, the 16 basic keywords, `none` and `currentColor` |
+| Document | `viewBox`, `width` and `height` without units. The viewBox is fitted and centered |
+| Numbers | Four decimal places, exponents |
+| Limits | A path is 1023 pixel wide at most. Nesting depth `SVG_CFG_MAX_DEPTH`. There's no work budget, `progress()` is called for every element |
+| Not supported | Strokes, basic shapes, `transform`, gradients, `use`, `switch`, the `style` attribute, `rgb()` and all what is not listed above |
+
+Icons are prepared for it once: an optimizer like SVGO converts shapes, transformations and styles into path data
+and attributes, strokes are converted to outlines by the drawing program.
+
+Three of the switches above have an effect: `SVG_DISABLE_SUPPORT_ARC` (an arc is a line),
+`SVG_DISABLE_SUPPORT_COLOR_NAMES` (only `black` and `white` are left) and `SVG_DISABLE_SUPPORT_ANTIALIASING`.
+
+| Configuration | Code `-Oz` | Code `-Os` | Constants |
+|---|---|---|---|
+| `SVG_PROFILE_MICRO` | 4.9 KB | 5.9 KB | 0.3 KB |
+| ... and `SVG_DISABLE_SUPPORT_ARC` | 4.2 KB | 4.8 KB | 0.3 KB |
+| ... and `SVG_DISABLE_SUPPORT_COLOR_NAMES` | 4.2 KB | 4.8 KB | 0.2 KB |
+
+Measured for a Cortex-M4 with clang 21 and an application which renders icons into a rectangle. `info()` and
+`render()` with a position and a scale add 0.35 KB if they are used. For x86 GCC with `-Os` gives the same size as
+clang with `-Oz`, so this is the size to expect from GCC. On a Cortex-M0 the compiler adds its functions for the 32 bit division and the 64 bit multiplication, a
+64 bit value is never divided.
+
+The memory is as small as the code:
+
+- The RAM buffer only holds the cells of the rasterizer: one row of a path needs 2 byte x (width of the path in
+  pixel + 2), this is 100 byte for an icon of 48 pixel. A path is traced once for every band of rows which fits into
+  the buffer, so more memory makes it faster. A path which is wider than the buffer takes is left out
+- The stack takes about 0.9 KB (Cortex-M4, sum of the frames of the deepest call chain)
+- The pixels are exactly the same with every size of the buffer and with every clipping

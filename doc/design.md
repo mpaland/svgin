@@ -153,3 +153,26 @@ call up to a large size, even with `-Os`. This alone was 20 % of the code.
 
 Every feature has a switch, see [features.md](features.md#compile-time-switches). The switches remove the entry
 points of a feature and the members of its data, the compiler drops the functions which are not used any more.
+
+
+## Micro renderer
+
+`micro` is the renderer of `SVG_PROFILE_MICRO`. The switches can't make the document renderer smaller than 12 KB,
+because its parts are made for the complete SVG Tiny 1.2: a matrix with 30 bit precision, edges which are clipped
+exactly and cached, strokes, a state with all properties, references. An icon of filled paths needs none of it, so
+the micro renderer is written for this one case and shares only the interface:
+
+- **No matrix**: a scale and an offset, as there are no transformations. All math is 32 bit with 64 bit products,
+  no 64 bit value is divided. Points are arrays of x and y, both coordinates run through the same code.
+- **No stored geometry**: a path is traced once for its bounding box and then once for every band of rows which
+  fits into the RAM buffer. The cells of a row take the complete width of the path, so no edge is clipped in x,
+  and a band takes all edges exactly in y. This is why the pixels don't depend on the size of the buffer or on
+  the clipping, without any code for it.
+- **Rasterizer**: the same signed area in cells as the document renderer, but an edge is just split at the rows
+  and at the pixel columns it crosses.
+- **Curves** are the polynomial of a cubic curve, evaluated at 2^k positions. Quadratic curves become cubic ones.
+- **Arcs**: the half chord in the space of the unit circle gives the sine and the cosine of the half angle of the
+  arc and the vector from the center to the start point. The angle is halved until its chords are flat enough, the
+  vector is rotated by this step. This needs one square root function and no trigonometry.
+- **Tokenizer and properties**: tags and attributes are read as they come, the names are found in lists of words.
+  The inherited properties are a small stack on the stack of the CPU, the RAM buffer is for the rasterizer only.

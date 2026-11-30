@@ -11,6 +11,7 @@ endif()
 
 option(SVG_BUILD_TESTS                   "Build the svg test suite"                ${SVG_IS_TOP_LEVEL})
 option(SVG_BUILD_FUZZER                  "Build the svg fuzzer (clang, libFuzzer)" OFF)
+option(SVG_PROFILE_MICRO                 "Micro profile: filled paths in 4 KB"     OFF)
 option(SVG_PROFILE_ICON                  "Profile for small icons, see svg.h"      OFF)
 option(SVG_DISABLE_SUPPORT_GRADIENT      "Disable support for gradients"           OFF)
 option(SVG_DISABLE_SUPPORT_SOLID_COLOR   "Disable support for solidColor"          OFF)
@@ -37,9 +38,11 @@ add_library(svg INTERFACE)
 add_library(svg::svg ALIAS svg)
 target_include_directories(svg INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(svg INTERFACE cxx_std_11)
-if(SVG_PROFILE_ICON)
-  target_compile_definitions(svg INTERFACE SVG_PROFILE_ICON)
-endif()
+foreach(profile MICRO ICON)
+  if(SVG_PROFILE_${profile})
+    target_compile_definitions(svg INTERFACE SVG_PROFILE_${profile})
+  endif()
+endforeach()
 foreach(feature ${SVG_FEATURES})
   if(SVG_DISABLE_SUPPORT_${feature})
     target_compile_definitions(svg INTERFACE SVG_DISABLE_SUPPORT_${feature})
@@ -74,6 +77,7 @@ if(SVG_BUILD_TESTS)
     test/test_api.cpp
     test/test_common.cpp
     test/test_fixed.cpp
+    test/test_micro.cpp
     test/test_number.cpp
     test/test_paint.cpp
     test/test_path.cpp
@@ -124,6 +128,18 @@ if(SVG_BUILD_TESTS)
     endif()
   endfunction()
   svg_freestanding_target(svg_freestanding)
+
+  # The micro profile: its renderer is tested by test_micro.cpp, which is also a part of the test suite above.
+  # Here svg::renderer itself is the micro renderer
+  add_executable(svg_tests_micro test/test_common.cpp test/test_micro.cpp)
+  target_link_libraries(svg_tests_micro PRIVATE svg_catch)
+  svg_test_target(svg_tests_micro)
+  target_compile_definitions(svg_tests_micro PRIVATE SVG_PROFILE_MICRO SVG_W3C_DIR="${SVG_W3C_DIR}"
+                                                     SVG_W3C_MANIFEST="${CMAKE_CURRENT_SOURCE_DIR}/test/w3c/manifest.txt")
+  add_test(NAME svg_tests_micro COMMAND svg_tests_micro)
+  svg_freestanding_target(svg_freestanding_micro SVG_PROFILE_MICRO)
+  svg_freestanding_target(svg_freestanding_micro_min SVG_PROFILE_MICRO SVG_DISABLE_SUPPORT_ARC SVG_DISABLE_SUPPORT_COLOR_NAMES
+                                                     SVG_DISABLE_SUPPORT_ANTIALIASING)
 
   # The feature switches: the icon profile and the smallest renderer run the tests of the switches,
   # and the renderer has to compile without a warning with every single switch

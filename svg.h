@@ -104,6 +104,13 @@
 #endif
 
 
+// micro profile: define this for the smallest renderer, which has 4 to 5 KB of code. It renders the
+// filled paths of an icon and nothing else: the elements svg, g and path with a fill color, fill rule and
+// opacity. No strokes, no basic shapes, no transformations, no gradients and no style attribute, see
+// the class micro. Of the switches below only the ones for arcs, color names and anti aliasing have an effect
+// default: undefined
+
+
 // profile for small icons: define this to disable all what icons normally don't use, these are the
 // switches below which are marked with 'icon profile: disabled'. Paths, basic shapes, groups and
 // transformations with fills and strokes of one color are left, this is about half of the code.
@@ -5875,6 +5882,1049 @@ private:
 };
 
 
+///////////////////////////////////////////////////////////////////////////////
+// M I C R O
+//
+// The renderer of the micro profile (SVG_PROFILE_MICRO): filled paths in 4 to
+// 5 KB of code. It has the interface of the document renderer above, but none
+// of its code: every part is reduced to what an icon needs.
+// - Elements: svg, g, a and path. Any other element is left out with its content
+// - Properties: fill, fill-rule, opacity, fill-opacity, color and display.
+//   Colors are #rgb, #rrggbb, the 16 basic keywords, none and currentColor.
+//   All opacities of an element and of its parents are multiplied
+// - The viewBox is fitted and centered, there are no transformations
+// - A path is traced once for its size and once for every band of rows which
+//   fits into the RAM buffer, nothing is stored. The cells of a row take the
+//   complete width of the path, so no edge needs to be clipped
+// - Curves are evaluated at 2^k positions, arcs are traced by a rotating vector.
+//   The math is 32 bit with 64 bit products, no 64 bit value is divided
+// - Points are arrays of x and y, so both coordinates take the same code
+
+class micro
+{
+  // inherited properties of an element
+  typedef struct tag_style_type {
+    color_type   fill;            // fill color, alpha 0 for none
+    color_type   color;           // value of currentColor
+    std::uint8_t opacity;         // product of the opacities of the element and of all its parents, 0 to 255
+    bool         evenodd;         // fill rule
+    bool         none;            // display is none, this is not inherited
+  } style_type;
+
+  // the scaled user coordinates are limited to this range, 26.6 format
+  static const std::int32_t LIMIT = 1L << 24U;
+
+  output&        out_;        // output
+  std::uint16_t* cell_;       // cells of the rows of a band, this is the RAM buffer
+  std::size_t    cells_;      // number of cells
+  const char*    pos_;        // position in the document
+  const char*    end_;        // end of the document
+  const char*    body_;       // position behind the start tag of the root element, nullptr if nothing is rendered
+  style_type     root_;       // properties of the root element
+  fix_type       box_[4];     // viewBox: x, y, width, height
+  fix_type       size_[2];    // width and height of the document, the size of the viewBox if they are not given
+  std::int32_t   scale_;      // device pixel per user unit, 16.16 format
+  std::int32_t   origin_[2];  // device position of the origin of the user space, 26.6 format
+  std::int32_t   clip_[4];    // clipping in device pixel: left, top, right, bottom
+  std::int32_t   first_[2];   // first point of the subpath in device space
+  std::int32_t   cur_[2];     // actual point in device space
+  std::int32_t   bound_[4];   // bounding box of the path in device space: left, top, right, bottom
+  std::int32_t   left_;       // pixel column of the first cell of a row
+  std::int32_t   cols_;       // width of the path in pixel, a row has two cells more
+  std::int32_t   row_;        // first row of the band
+  std::int32_t   rows_;       // number of rows of the band
+  bool           measure_;    // the path is traced for its bounding box only
+  bool           empty_;      // the last start tag was an empty element tag
+  result_type    result_;     // result of the rendering
+  std::uint16_t  skipped_;    // number of paths which are left out
+
+
+  ///////////////////////////////////////////////////////////////////////////////
+  // V A L U E S
+
+  /**
+   * Find a word in a list
+   * \param s Word
+   * \param list Words of the list, every word is zero terminated
+   * \return Index of the word in the list, 255 if it is not in the list
+   */
+  static std::uint32_t find(const slice_type& s, const char* list)
+  {
+    for (std::uint32_t i = 0U; *list; ++i, ++list) {
+      // compare up to the zero of the word of the list
+      const char* p = s.begin;
+      bool same = true;
+      for (; *list; ++list) {
+        same = same && (p < s.end) && (*p++ == *list);
+      }
+      if (same && (p == s.end)) {
+        return i;
+      }
+    }
+    return 255U;
+  }
+
+
+  /**
+   * Parse a number
+   * \param p Position, it is moved behind the number
+   * \param end End of the value
+   * \param value Number in 16.16 format, saturated. Four decimal places are read
+   * \return False if there's no number
+   */
+  static bool number(const char*& p, const char* end, fix_type& value)
+  {
+    // 65536 / 10^i
+    static const std::uint16_t TENTH[4] = { 6554U, 655U, 66U, 7U };
+    const char* s = p;
+    while ((s < end) && (is_space(*s) || (*s == ','))) {
+      ++s;
+    }
+    const bool negative = (s < end) && (*s == '-');
+    s += ((s < end) && ((*s == '-') || (*s == '+'))) ? 1 : 0;
+    std::uint32_t v      = 0U;
+    std::uint32_t place  = 0U;     // 0 for the integer part, else the decimal place
+    bool          digits = false;
+    for (; s < end; ++s) {
+      const std::uint32_t digit = static_cast<std::uint32_t>(*s) - '0';
+      if (digit <= 9U) {
+        if (place == 0U) {
+          v = v < 0x0CCCCCCCU ? v * 10U + (digit << 16U) : 0x7FFFFFFFU;
+        }
+        else if (place <= 4U) {
+          v += digit * TENTH[place++ - 1U];
+        }
+        digits = true;
+      }
+      else if ((*s == '.') && (place == 0U)) {
+        place = 1U;
+      }
+      else {
+        break;
+      }
+    }
+    if (!digits) {
+      return false;
+    }
+    if ((end - s > 1) && ((*s | 0x20) == 'e')) {
+      const char* e = s + 1;
+      const bool  down = *e == '-';
+      e += ((*e == '-') || (*e == '+')) ? 1 : 0;
+      if ((e < end) && is_digit(*e)) {
+        // an exponent, not a unit like em
+        std::uint32_t exp = 0U;
+        for (; (e < end) && is_digit(*e); ++e) {
+          exp = exp * 10U + static_cast<std::uint32_t>(*e - '0');
+        }
+        for (; exp && v && (v < 0x7FFFFFFFU); --exp) {
+          v = down ? v / 10U : (v < 0x0CCCCCCCU ? v * 10U : 0x7FFFFFFFU);
+        }
+        s = e;
+      }
+    }
+    v     = v > 0x7FFFFFFFU ? 0x7FFFFFFFU : v;
+    value = negative ? -static_cast<fix_type>(v) : static_cast<fix_type>(v);
+    p     = s;
+    return true;
+  }
+
+
+  /**
+   * Parse an opacity
+   * \param s Value
+   * \return Opacity, 0 to 255. A value which is not valid is opaque
+   */
+  static std::uint32_t alpha(const slice_type& s)
+  {
+    const char* p = s.begin;
+    fix_type v = FIX_ONE;
+    (void)number(p, s.end, v);
+    v = v < 0 ? 0 : (v > FIX_ONE ? FIX_ONE : v);
+    return (static_cast<std::uint32_t>(v) * 255U + 32768U) >> 16U;
+  }
+
+
+  /**
+   * Parse a color
+   * \param s Value of the color: #rgb, #rrggbb or a basic keyword
+   * \param color Opaque color in ARGB format, not changed if the value is no color
+   */
+  static void color(const slice_type& s, color_type& color)
+  {
+#ifdef SVG_SUPPORT_COLOR_NAMES
+    static const char          NAME[]  = "black\0white\0red\0green\0blue\0yellow\0gray\0silver\0maroon\0purple\0fuchsia\0lime\0olive\0navy\0teal\0aqua\0";
+    static const std::uint32_t VALUE[] = { 0x000000U, 0xFFFFFFU, 0xFF0000U, 0x008000U, 0x0000FFU, 0xFFFF00U, 0x808080U, 0xC0C0C0U,
+                                           0x800000U, 0x800080U, 0xFF00FFU, 0x00FF00U, 0x808000U, 0x000080U, 0x008080U, 0x00FFFFU };
+#else
+    // black and white are always known
+    static const char          NAME[]  = "black\0white\0";
+    static const std::uint32_t VALUE[] = { 0x000000U, 0xFFFFFFU };
+#endif
+    const std::size_t n = static_cast<std::size_t>(s.end - s.begin);
+    std::uint32_t v = 0U;
+    if (((n == 4U) || (n == 7U)) && (*s.begin == '#')) {
+      for (const char* p = s.begin + 1; p < s.end; ++p) {
+        std::uint32_t d = static_cast<std::uint32_t>(*p) - '0';
+        if (d > 9U) {
+          // a to f in both cases
+          d = (static_cast<std::uint32_t>(*p) | 0x20U) - 'a' + 10U;
+          if (d - 10U > 5U) {
+            return;
+          }
+        }
+        // a digit of the short form is doubled
+        v = n == 4U ? (v << 8U) | (d * 17U) : (v << 4U) | d;
+      }
+    }
+    else {
+      const std::uint32_t i = find(s, NAME);
+      if (i >= sizeof(VALUE) / sizeof(VALUE[0])) {
+        return;
+      }
+      v = VALUE[i];
+    }
+    color = 0xFF000000U | v;
+  }
+
+
+  /**
+   * Divide two values to a fixed point quotient, without a division of 64 bit values
+   * \param n Dividend
+   * \param d Divisor, < 2^31
+   * \param bits Number of fraction bits of the quotient
+   * \return n / d * 2^bits, limited to 2^31 - 1
+   */
+  static std::uint32_t divide(std::uint32_t n, std::uint32_t d, std::uint32_t bits)
+  {
+    std::uint32_t q = 0U, r = 0U;
+    for (std::uint32_t i = 32U + bits; i; --i) {
+      if (q >= 0x40000000U) {
+        return 0x7FFFFFFFU;
+      }
+      r   = (r << 1U) | (n >> 31U);
+      n <<= 1U;
+      q <<= 1U;
+      if (r >= d) {
+        r -= d;
+        ++q;
+      }
+    }
+    return q;
+  }
+
+
+  /**
+   * Multiply a value by a factor in 2.30 format
+   * \param a Factor in 2.30 format
+   * \param b Value
+   * \return Product
+   */
+  static inline std::int32_t mul(std::int32_t a, std::int32_t b)
+  {
+    return static_cast<std::int32_t>((static_cast<std::int64_t>(a) * b) >> 30U);
+  }
+
+
+  ///////////////////////////////////////////////////////////////////////////////
+  // R A S T E R
+  //
+  // Every edge adds the area on its right to the cells of the rows it crosses:
+  // the cell of its pixel gets the covered area of this pixel, the next cell
+  // the rest up to the complete height of the edge in this row. The sum of the
+  // cells from the left is the coverage of a pixel, 256 is a covered pixel
+
+  /**
+   * Add a part of an edge which is inside of one row
+   * \param cell Cells of the row
+   * \param xa X coordinate of one end, 26.6 format relative to the first cell
+   * \param xb X coordinate of the other end
+   * \param dy Height of the part in 1/64 pixel, negative for an edge which goes up
+   */
+  static void cover(std::uint16_t* cell, std::int32_t xa, std::int32_t xb, std::int32_t dy)
+  {
+    if (xa > xb) {
+      const std::int32_t x = xa;
+      xa = xb;
+      xb = x;
+    }
+    // the part is divided at the borders of the pixel columns
+    for (cell += xa >> 6U; ; ++cell) {
+      const std::int32_t xc   = (xa | 63) + 1;
+      const bool         last = xb <= xc;
+      const std::int32_t xe   = last ? xb : xc;
+      const std::int32_t part = last ? dy : (dy * (xc - xa)) / (xb - xa);
+      // the mean distance to the right border of the pixel is its covered width
+      const std::int32_t area = (part * (2 * xc - xa - xe)) / 32;
+      cell[0] = static_cast<std::uint16_t>(cell[0] + static_cast<std::uint32_t>(area));
+      cell[1] = static_cast<std::uint16_t>(cell[1] + static_cast<std::uint32_t>(4 * part - area));
+      if (last) {
+        return;
+      }
+      dy -= part;
+      xa  = xc;
+    }
+  }
+
+
+  /**
+   * Add an edge to the cells of the band, or to the bounding box of the path
+   * \param a Start of the edge in device space
+   * \param b End of the edge in device space
+   */
+  void edge(const std::int32_t* a, const std::int32_t* b)
+  {
+    if (measure_) {
+      // a path is closed, so every vertex is the end of an edge
+      for (std::uint32_t i = 0U; i < 2U; ++i) {
+        bound_[i]      = b[i] < bound_[i] ? b[i] : bound_[i];
+        bound_[i + 2U] = b[i] > bound_[i + 2U] ? b[i] : bound_[i + 2U];
+      }
+      return;
+    }
+    // from the upper to the lower end, relative to the band
+    const bool          down = a[1] < b[1];
+    const std::int32_t* p    = down ? a : b;
+    const std::int32_t* q    = down ? b : a;
+    const std::int32_t  x0   = p[0] - left_ * 64;
+    const std::int32_t  y0   = p[1] - row_ * 64;
+    const std::int32_t  x1   = q[0] - left_ * 64;
+    const std::int32_t  y1   = q[1] - row_ * 64;
+    const std::int32_t  end  = y1 < rows_ * 64 ? y1 : rows_ * 64;
+    std::int32_t y = y0 < 0 ? 0 : y0;
+    if (y >= end) {
+      return;
+    }
+    // x step of a y step in 17.15 format, a row is 1023 pixel wide at most
+    const std::int32_t slope = ((x1 - x0) * 32768) / (y1 - y0);
+    std::int32_t x = x0 + static_cast<std::int32_t>((static_cast<std::int64_t>(y - y0) * slope) >> 15U);
+    while (y < end) {
+      // the part of the edge inside of the row
+      const std::int32_t yr = (y | 63) + 1;
+      const std::int32_t yn = yr < end ? yr : end;
+      const std::int32_t xn = yn == y1 ? x1 : x0 + static_cast<std::int32_t>((static_cast<std::int64_t>(yn - y0) * slope) >> 15U);
+      cover(cell_ + static_cast<std::size_t>(y >> 6U) * static_cast<std::size_t>(cols_ + 2), x, xn, down ? yn - y : y - yn);
+      x = xn;
+      y = yn;
+    }
+  }
+
+
+  /**
+   * Draw the rows of the band and clear its cells
+   * \param color Color of the path
+   * \param evenodd Fill rule
+   */
+  void sweep(color_type color, bool evenodd)
+  {
+    std::uint16_t* cell = cell_;
+    for (std::int32_t y = row_; y < row_ + rows_; ++y) {
+      std::int32_t  sum   = 0;
+      std::int32_t  start = 0;
+      std::uint32_t last  = 0U;
+      for (std::int32_t x = left_; x < left_ + cols_ + 2; ++x, ++cell) {
+        sum  += static_cast<std::int16_t>(*cell);
+        *cell = 0U;
+        // coverage of the pixel by the fill rule, 0 to 256
+        std::uint32_t c = static_cast<std::uint32_t>(evenodd ? sum & 511 : abs32(sum));
+        c = c > 256U ? (evenodd ? 512U - c : 256U) : c;
+#ifndef SVG_SUPPORT_ANTIALIASING
+        c = c < 128U ? 0U : 256U;
+#endif
+        c = ((x < clip_[0]) || (x >= clip_[2])) ? 0U : c;
+        if (c != last) {
+          // pixels of the same coverage are one span
+          if (last) {
+            out_.span(static_cast<std::int16_t>(start), static_cast<std::int16_t>(x - 1), static_cast<std::int16_t>(y),
+                      (color & 0x00FFFFFFU) | ((((color >> 24U) * last) >> 8U) << 24U));
+          }
+          start = x;
+          last  = c;
+        }
+      }
+    }
+  }
+
+
+  ///////////////////////////////////////////////////////////////////////////////
+  // P A T H
+
+  /**
+   * Get a coordinate in device space
+   * \param value Coordinate or length in user space
+   * \param offset Device position of the origin, 0 for a length
+   * \return Coordinate in 26.6 format, limited
+   */
+  std::int32_t device(fix_type value, std::int32_t offset) const
+  {
+    // 16.16 * 16.16 is 32.32, rounded to 26.6. The upper half tells if the product is in the range
+    const std::int64_t product = static_cast<std::int64_t>(value) * scale_ + (1L << 25U);
+    const std::int32_t upper   = static_cast<std::int32_t>(product >> 32U);
+    return offset + (upper >= (LIMIT >> 6U) ? LIMIT : (upper < -(LIMIT >> 6U) ? -LIMIT : static_cast<std::int32_t>(product >> 26U)));
+  }
+
+
+  /**
+   * Line from the actual point
+   * \param p End point in device space
+   */
+  void line(const std::int32_t* p)
+  {
+    if ((p[0] != cur_[0]) || (p[1] != cur_[1])) {
+      edge(cur_, p);
+      cur_[0] = p[0];
+      cur_[1] = p[1];
+    }
+  }
+
+
+  /**
+   * Trace a cubic bezier curve
+   * \param p Start point, both control points and the end point in device space
+   */
+  void curve(const std::int32_t (*p)[2])
+  {
+    // 2^k steps: the distance of the chords to the curve is the second difference of the control points / 4^k at most
+    std::int32_t bend = 0;
+    for (std::uint32_t i = 0U; i < 4U; ++i) {
+      bend |= abs32(p[i >> 1U][i & 1U] - 2 * p[(i >> 1U) + 1U][i & 1U] + p[(i >> 1U) + 2U][i & 1U]);
+    }
+    std::int32_t step = UNIT;
+    for (; (bend > SVG_CFG_FLATNESS) && (step > (UNIT >> 10U)); bend >>= 2U) {
+      step >>= 1U;
+    }
+    for (std::int32_t t = step; t < UNIT; t += step) {
+      // the polynomial of the curve for both coordinates
+      std::int32_t q[2];
+      for (std::uint32_t i = 0U; i < 2U; ++i) {
+        const std::int32_t a = p[0][i], b = p[1][i], c = p[2][i], d = p[3][i];
+        q[i] = a + mul(t, 3 * (b - a) + mul(t, 3 * (a - 2 * b + c) + mul(t, d - a + 3 * (b - c))));
+      }
+      line(q);
+    }
+    line(p[3]);
+  }
+
+
+#ifdef SVG_SUPPORT_ARC
+
+  /**
+   * Square root of a 64 bit value
+   * \param value Value
+   * \return Square root, rounded down
+   */
+  static std::uint32_t root(std::uint64_t value)
+  {
+    std::uint64_t r = 0U;
+    for (std::uint64_t bit = 1ULL << 62U; bit; bit >>= 2U) {
+      if (value >= r + bit) {
+        value -= r + bit;
+        r = (r >> 1U) + bit;
+      }
+      else {
+        r >>= 1U;
+      }
+    }
+    return static_cast<std::uint32_t>(r);
+  }
+
+
+  /**
+   * Divide two values to a quotient in 2.30 format
+   * \param n Dividend
+   * \param d Divisor, > 0
+   * \return n / d, limited to the range -2 to 2
+   */
+  static std::int32_t fraction(std::int32_t n, std::uint32_t d)
+  {
+    const std::int32_t q = static_cast<std::int32_t>(divide(static_cast<std::uint32_t>(abs32(n)), d, 30U));
+    return n < 0 ? -q : q;
+  }
+
+
+  /**
+   * Trace an elliptical arc from the actual point. The axes of the ellipse are the axes of the document:
+   * an ellipse which is rotated is not supported
+   * \param radius X and y radius in user space
+   * \param large True for the arc of more than a half turn
+   * \param sweep True for the positive angle direction
+   * \param end End point in device space
+   */
+  void arc(const fix_type* radius, bool large, bool sweep, const std::int32_t* end)
+  {
+    // radii in device space, and half of the chord in the space where the ellipse is the unit circle, 2.30 format
+    std::int32_t  r[2], u[2], v[2];
+    std::uint64_t square = 0U;
+    for (std::uint32_t i = 0U; i < 2U; ++i) {
+      r[i]    = abs32(device(radius[i], 0));
+      u[i]    = fraction(cur_[i] - end[i], static_cast<std::uint32_t>(2 * r[i]));
+      square += static_cast<std::uint64_t>(static_cast<std::int64_t>(u[i]) * u[i]);
+    }
+    if ((r[0] == 0) || (r[1] == 0) || (square == 0U)) {
+      // no ellipse is a line, no chord is no arc
+      line(end);
+      return;
+    }
+    // The length of the half chord is the sine of the half angle of the arc, the distance of the center to the chord
+    // is the cosine. Radii which are too small for the chord give a half turn, they are not scaled up
+    const bool    half   = square >= (1ULL << 60U);
+    std::uint32_t sine   = half ? static_cast<std::uint32_t>(UNIT) : root(square);
+    std::int32_t  cosine = half ? 0 : static_cast<std::int32_t>(root((1ULL << 60U) - square));
+    // the vector from the center to the start point: the center is on the left or on the right of the chord
+    std::int32_t side = large != sweep ? -1 : 1;
+    for (std::uint32_t i = 0U; i < 2U; ++i, side = -side) {
+      v[i] = u[i] + side * mul(fraction(u[1U - i], sine), cosine);
+    }
+    const std::int32_t center[2] = { cur_[0] - mul(v[0], r[0]), cur_[1] - mul(v[1], r[1]) };
+    // two steps of the half angle, which is halved until the chords of the steps are flat enough
+    std::int32_t  s = static_cast<std::int32_t>(sine);
+    std::int32_t  c = large ? -cosine : cosine;
+    std::uint32_t steps = 2U;
+    for (std::int32_t bend = r[0] | r[1]; (bend > SVG_CFG_FLATNESS) && (steps < 512U); bend >>= 2U) {
+      s = static_cast<std::int32_t>(root(static_cast<std::uint64_t>(static_cast<std::int64_t>(UNIT) - c) << 29U));
+      c = static_cast<std::int32_t>(root(static_cast<std::uint64_t>(static_cast<std::int64_t>(UNIT) + c) << 29U));
+      steps *= 2U;
+    }
+    s = sweep ? s : -s;
+    while (--steps) {
+      // rotate the vector by one step, the sums are 64 bit: a vector of radii which are far too small is longer than 1
+      const std::int64_t x = static_cast<std::int64_t>(v[0]) * c - static_cast<std::int64_t>(v[1]) * s;
+      const std::int64_t y = static_cast<std::int64_t>(v[0]) * s + static_cast<std::int64_t>(v[1]) * c;
+      v[0] = static_cast<std::int32_t>(x >> 30U);
+      v[1] = static_cast<std::int32_t>(y >> 30U);
+      const std::int32_t p[2] = { center[0] + mul(v[0], r[0]), center[1] + mul(v[1], r[1]) };
+      line(p);
+    }
+    line(end);
+  }
+
+#endif
+
+
+  /**
+   * Trace the path
+   * \param d Path data, a path which is not valid is traced up to the error
+   */
+  void trace(const slice_type& d)
+  {
+    // commands with the number of their values, the curves are the last: C S Q T
+    static const char         COMMAND[] = "MLHVZACSQT";
+    static const std::uint8_t COUNT[]   = { 2U, 2U, 1U, 1U, 0U, 7U, 6U, 4U, 4U, 2U };
+    const char*   p = d.begin;
+    fix_type      at[2]    = { 0, 0 };    // actual point
+    fix_type      start[2] = { 0, 0 };    // start of the subpath
+    fix_type      ctrl[2]  = { 0, 0 };    // last control point
+    std::uint32_t last = 10U;             // last command, 10 for none
+    char          cmd  = 0;
+    for (;;) {
+      while ((p < d.end) && (is_space(*p) || (*p == ','))) {
+        ++p;
+      }
+      if (p >= d.end) {
+        break;
+      }
+      const bool letter = static_cast<std::uint8_t>((*p | 0x20) - 'a') < 26U;
+      if (letter) {
+        cmd = *p++;
+      }
+      else if ((cmd | 0x20) == 'm') {
+        // more coordinates behind a move are lines
+        cmd = static_cast<char>(cmd - 1);
+      }
+      std::uint32_t i = 0U;
+      while (COMMAND[i] && (COMMAND[i] != (cmd & ~0x20))) {
+        ++i;
+      }
+      // a command which is not known, values behind a close or a path which doesn't begin with a move
+      if (!COMMAND[i] || (!letter && (i == 4U)) || ((last == 10U) && (i != 0U))) {
+        break;
+      }
+      // The values are read to the end of the array, so the end point is always the last pair and the control
+      // points are in front of it. X coordinates have an even index, the value of a horizontal line too
+      const bool arc_to = i == 5U;
+      fix_type v[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+      std::uint32_t n = i == 2U ? 6U : 8U - COUNT[i];
+      for (std::uint32_t end = n + COUNT[i]; n < end; ++n) {
+#ifdef SVG_SUPPORT_ARC
+        if (arc_to && ((n | 1U) == 5U)) {
+          // the flags of an arc are single digits, which need no separator
+          while ((p < d.end) && (is_space(*p) || (*p == ','))) {
+            ++p;
+          }
+          if ((p >= d.end) || ((*p | 1) != '1')) {
+            break;
+          }
+          v[n] = *p++ - '0';
+        }
+        else
+#endif
+        if (!number(p, d.end, v[n])) {
+          break;
+        }
+        else if ((cmd & 0x20) && (!arc_to || (n > 5U))) {
+          // relative to the actual point
+          v[n] = static_cast<fix_type>(static_cast<std::uint32_t>(v[n]) + static_cast<std::uint32_t>(at[n & 1U]));
+        }
+      }
+      if (n < (i == 2U ? 7U : 8U)) {
+        // a value is missing
+        break;
+      }
+      for (std::uint32_t j = 0U; j < 2U; ++j) {
+        if ((i + j == 3U) || (i == 4U)) {
+          // the coordinate which a horizontal or a vertical line doesn't have, and the end of a closed subpath
+          v[j + 6U] = i == 4U ? start[j] : at[j];
+        }
+        if ((i == 7U) || (i == 9U)) {
+          // S and T: the first control point is the reflection of the last one, if the last command was a curve of the same kind
+          v[(i == 7U ? 2U : 4U) + j] = (last >> 1U) == (i >> 1U) ? static_cast<fix_type>(2U * static_cast<std::uint32_t>(at[j]) - static_cast<std::uint32_t>(ctrl[j])) : at[j];
+        }
+      }
+      // the points in device space: the actual point, two control points and the end point
+      std::int32_t q[4][2];
+      for (std::uint32_t j = 0U; j < 2U; ++j) {
+        q[0][j] = cur_[j];
+        for (std::uint32_t k = 1U; k < 4U; ++k) {
+          q[k][j] = device(v[2U * k + j], origin_[j]);
+        }
+        if (i > 7U) {
+          // a quadratic curve is the cubic curve with the control points at 2/3 of the way to its control point
+          q[1][j] = (q[0][j] + 2 * q[2][j]) / 3;
+          q[2][j] = (q[3][j] + 2 * q[2][j]) / 3;
+        }
+        ctrl[j] = v[j + 4U];
+        at[j]   = v[j + 6U];
+      }
+      if (i > 5U) {
+        curve(q);
+      }
+      else if ((i == 0U) || (i == 4U)) {
+        // a fill is always closed, a move begins the next subpath. Behind the last path the actual point is its first point
+        line(first_);
+        for (std::uint32_t j = 0U; j < 2U; ++j) {
+          first_[j] = cur_[j] = q[3][j];
+          start[j]  = at[j];
+        }
+      }
+#ifdef SVG_SUPPORT_ARC
+      else if (arc_to) {
+        arc(v + 1, v[4] != 0, v[5] != 0, q[3]);
+      }
+#endif
+      else {
+        line(q[3]);
+      }
+      last = i;
+    }
+    line(first_);
+  }
+
+
+  /**
+   * Render a path
+   * \param d Path data
+   * \param color Color of the path, alpha is its opacity
+   * \param evenodd Fill rule
+   */
+  void fill(const slice_type& d, color_type color, bool evenodd)
+  {
+    // the first trace gives the bounding box
+    measure_  = true;
+    bound_[0] = bound_[1] = 8 * LIMIT;
+    bound_[2] = bound_[3] = -8 * LIMIT;
+    trace(d);
+    measure_ = false;
+    left_ = bound_[0] >> 6U;
+    cols_ = ((bound_[2] + 63) >> 6U) - left_;
+    const std::int32_t top    = (bound_[1] >> 6U) > clip_[1] ? (bound_[1] >> 6U) : clip_[1];
+    const std::int32_t bottom = ((bound_[3] + 63) >> 6U) < clip_[3] ? ((bound_[3] + 63) >> 6U) : clip_[3];
+    if ((cols_ <= 0) || (bottom <= top) || (left_ >= clip_[2]) || (left_ + cols_ <= clip_[0])) {
+      // nothing of the path is visible
+      return;
+    }
+    // the rows are rendered in bands, as many rows at once as the memory takes
+    const std::size_t rows = cells_ / static_cast<std::size_t>(cols_ + 2);
+    if ((cols_ > 1023) || (rows == 0U)) {
+      result_ |= limit_ram;
+      ++skipped_;
+      return;
+    }
+    for (row_ = top; row_ < bottom; row_ += rows_) {
+      rows_ = static_cast<std::size_t>(bottom - row_) < rows ? bottom - row_ : static_cast<std::int32_t>(rows);
+      trace(d);
+      sweep(color, evenodd);
+    }
+  }
+
+
+  ///////////////////////////////////////////////////////////////////////////////
+  // D O C U M E N T
+
+  /**
+   * Go to the next tag
+   * \param name Name of the element of a start tag
+   * \return 0 at the end of the document, 1 for a start tag, 2 for an end tag
+   */
+  std::uint32_t tag(slice_type& name)
+  {
+    for (;;) {
+      while ((pos_ < end_) && (*pos_ != '<')) {
+        ++pos_;
+      }
+      if (end_ - pos_ < 2) {
+        return 0U;
+      }
+      const char c = *++pos_;
+      if ((c != '!') && (c != '?') && (c != '/')) {
+        name.begin = pos_;
+        while ((pos_ < end_) && !is_space(*pos_) && (*pos_ != '>') && (*pos_ != '/')) {
+          ++pos_;
+        }
+        name.end = pos_;
+        return 1U;
+      }
+      // a comment ends with -->, anything else with >
+      const bool comment = (c == '!') && (end_ - pos_ > 2) && (pos_[1] == '-');
+      while ((pos_ < end_) && ((*pos_ != '>') || (comment && ((pos_[-1] != '-') || (pos_[-2] != '-'))))) {
+        ++pos_;
+      }
+      if (c == '/') {
+        return 2U;
+      }
+    }
+  }
+
+
+  /**
+   * Get the next attribute of the actual start tag
+   * \param name Name of the attribute
+   * \param value Value of the attribute without its quotes, empty if it has none
+   * \return False at the end of the tag
+   */
+  bool attr(slice_type& name, slice_type& value)
+  {
+    while ((pos_ < end_) && is_space(*pos_)) {
+      ++pos_;
+    }
+    if ((pos_ >= end_) || (*pos_ == '>') || (*pos_ == '/')) {
+      empty_ = (pos_ < end_) && (*pos_ == '/');
+      return false;
+    }
+    // the name ends at the equals sign, the value is in single or double quotes
+    name.begin = pos_;
+    while ((pos_ < end_) && (*pos_ != '=') && (*pos_ != '>') && (*pos_ != '/')) {
+      ++pos_;
+    }
+    name.end = value.begin = value.end = pos_;
+    while ((name.end > name.begin) && is_space(name.end[-1])) {
+      --name.end;
+    }
+    while ((pos_ < end_) && ((*pos_ == '=') || is_space(*pos_))) {
+      ++pos_;
+    }
+    if ((pos_ < end_) && ((*pos_ == '"') || (*pos_ == '\''))) {
+      const char quote = *pos_++;
+      value.begin = pos_;
+      while ((pos_ < end_) && (*pos_ != quote)) {
+        ++pos_;
+      }
+      value.end = pos_;
+      pos_ += pos_ < end_ ? 1 : 0;
+    }
+    return true;
+  }
+
+
+  /**
+   * Read the attributes of the actual start tag
+   * \param st Properties of the element, the properties of its parent on entry
+   * \param d Path data of the element
+   * \param root True for the root element, which has the size and the viewBox of the document
+   */
+  void attributes(style_type& st, slice_type& d, bool root)
+  {
+    static const char NAME[] = "d\0fill\0fill-rule\0color\0opacity\0fill-opacity\0display\0viewBox\0width\0height\0";
+    bool       current = false;       // fill is currentColor, the color may be set behind it
+    slice_type name    = { nullptr, nullptr };
+    slice_type value   = { nullptr, nullptr };
+    st.none = false;
+    while (attr(name, value)) {
+      const char* p = value.begin;
+      const std::uint32_t id = find(name, NAME);
+      if (id == 0U) {
+        d = value;
+      }
+      else if (id == 1U) {
+        const std::uint32_t keyword = find(value, "none\0currentColor\0");
+        current = keyword == 1U;
+        if (keyword == 0U) {
+          st.fill = 0U;
+        }
+        else {
+          color(value, st.fill);
+        }
+      }
+      else if (id == 2U) {
+        st.evenodd = find(value, "evenodd\0") == 0U;
+      }
+      else if (id == 3U) {
+        color(value, st.color);
+      }
+      else if (id <= 5U) {
+        // opacity and fill-opacity: the opacity of a group is given to its content
+        st.opacity = static_cast<std::uint8_t>((st.opacity * (alpha(value) + 1U)) >> 8U);
+      }
+      else if (id == 6U) {
+        st.none = find(value, "none\0") == 0U;
+      }
+      else if (root && (id <= 9U)) {
+        // viewBox, width and height: four numbers or one number
+        for (std::uint32_t i = 0U; i < (id == 7U ? 4U : 1U); ++i) {
+          if (!number(p, value.end, id == 7U ? box_[i] : size_[id - 8U])) {
+            box_[2] = id == 7U ? 0 : box_[2];
+          }
+        }
+      }
+    }
+    if (current) {
+      st.fill = st.color;
+    }
+  }
+
+
+  /**
+   * Render the content of the root element
+   */
+  void content()
+  {
+    style_type    stack[SVG_CFG_MAX_DEPTH + 1U];    // properties of the open elements
+    std::uint32_t depth = 0U;                       // number of open elements
+    std::uint32_t hide  = 0U;                       // depth of an open element which is left out with its content, 0 for none
+    slice_type    name;
+    stack[0] = root_;
+    pos_     = body_;
+    for (;;) {
+      const std::uint32_t kind = tag(name);
+      if ((kind == 0U) || ((kind == 2U) && (depth == 0U))) {
+        // end of the document or of the root element
+        break;
+      }
+      if (kind == 2U) {
+        hide = hide == depth ? 0U : hide;
+        --depth;
+        continue;
+      }
+      if (!out_.progress()) {
+        result_ |= aborted;
+        break;
+      }
+      // path is rendered, g, svg and a are groups with content
+      const std::uint32_t el = hide ? 255U : find(name, "path\0g\0svg\0a\0");
+      slice_type d  = { nullptr, nullptr };
+      style_type st = stack[hide ? 0U : depth];
+      attributes(st, d, false);
+      if ((el == 0U) && !st.none && (st.fill >> 24U) && st.opacity) {
+        fill(d, (st.fill & 0x00FFFFFFU) | (static_cast<color_type>(st.opacity) << 24U), st.evenodd);
+      }
+      if (empty_) {
+        continue;
+      }
+      ++depth;
+      if (hide) {
+        continue;
+      }
+      if ((el < 1U) || (el > 3U) || st.none) {
+        hide = depth;
+      }
+      else if (depth > SVG_CFG_MAX_DEPTH) {
+        hide     = depth;
+        result_ |= limit_depth;
+      }
+      else {
+        stack[depth] = st;
+      }
+    }
+  }
+
+public:
+
+  /**
+   * ctor
+   * \param out Output
+   * \param ram RAM buffer
+   * \param size Size of the RAM buffer in bytes
+   * \param native Not used, there are no native shapes
+   */
+  micro(output& out, void* ram, std::size_t size, bool native)
+    : out_(out)
+    , cell_(nullptr)
+    , cells_(0U)
+    , pos_(nullptr)
+    , end_(nullptr)
+    , body_(nullptr)
+    , root_()
+    , box_()
+    , size_()
+    , scale_(0)
+    , origin_()
+    , clip_()
+    , first_()
+    , cur_()
+    , bound_()
+    , left_(0)
+    , cols_(0)
+    , row_(0)
+    , rows_(0)
+    , measure_(false)
+    , empty_(false)
+    , result_(complete)
+    , skipped_(0U)
+  {
+    (void)native;
+    // a cell is 16 bit
+    const std::size_t skew = static_cast<std::size_t>(reinterpret_cast<std::uintptr_t>(ram) & 1U);
+    if (ram && (size > skew)) {
+      cell_  = reinterpret_cast<std::uint16_t*>(static_cast<std::uint8_t*>(ram) + skew);
+      cells_ = (size - skew) / 2U;
+    }
+  }
+
+
+  /**
+   * Open a document: read its root element
+   * \param doc Document
+   * \param len Length of the document in bytes
+   * \return False if the document has no svg element as root
+   */
+  bool open(const char* doc, std::size_t len)
+  {
+    pos_ = doc;
+    end_ = doc ? doc + len : doc;
+    slice_type name;
+    slice_type d = { nullptr, nullptr };
+    if ((tag(name) != 1U) || (find(name, "svg\0") != 0U)) {
+      result_ |= no_document;
+      return false;
+    }
+    // initial values of the properties
+    root_.fill    = root_.color = 0xFF000000U;
+    root_.opacity = 255U;
+    root_.evenodd = false;
+    box_[2] = size_[0] = size_[1] = 0;
+    attributes(root_, d, true);
+    if ((box_[2] <= 0) || (box_[3] <= 0)) {
+      // without a viewBox the size of the document is fitted
+      box_[0] = box_[1] = 0;
+      box_[2] = size_[0];
+      box_[3] = size_[1];
+    }
+    for (std::uint32_t i = 0U; i < 2U; ++i) {
+      // without a size the document has the size of its viewBox
+      size_[i] = size_[i] > 0 ? size_[i] : box_[i + 2U];
+    }
+    body_ = (empty_ || root_.none) ? nullptr : pos_;
+    return true;
+  }
+
+
+  /**
+   * Get the size of the document
+   * \param info Width and height in pixel at a scale of 1:1: the size of the root element or of its viewBox
+   */
+  void info(info_type& info) const
+  {
+    info.width  = static_cast<std::uint16_t>(size_[0] > 0 ? (static_cast<std::uint32_t>(size_[0]) + 0x8000U) >> 16U : 0U);
+    info.height = static_cast<std::uint16_t>(size_[1] > 0 ? (static_cast<std::uint32_t>(size_[1]) + 0x8000U) >> 16U : 0U);
+  }
+
+
+  /**
+   * Render the document into a rectangle
+   * \param target Rectangle in device pixel, the viewBox is fitted into it and centered
+   * \param clip Clipping in device pixel, nullptr for the rectangle
+   */
+  void render(const rect_type& target, const rect_type* clip)
+  {
+    // left, top, right and bottom of the rectangle and of the clipping
+    const std::int32_t t[4] = { target.left, target.top, target.right, target.bottom };
+    std::int32_t       c[4] = { t[0], t[1], t[2], t[3] };
+    if (clip) {
+      c[0] = clip->left;
+      c[1] = clip->top;
+      c[2] = clip->right;
+      c[3] = clip->bottom;
+    }
+    if ((box_[2] <= 0) || (box_[3] <= 0)) {
+      // a document without a size
+      result_ |= no_document;
+      return;
+    }
+    std::uint32_t scale = 0x7FFFFFFFU;
+    for (std::uint32_t i = 0U; i < 2U; ++i) {
+      if (t[i + 2U] <= t[i]) {
+        return;
+      }
+      const std::uint32_t s = divide(static_cast<std::uint32_t>(t[i + 2U] - t[i]), static_cast<std::uint32_t>(box_[i + 2U]), 32U);
+      scale         = s < scale ? s : scale;
+      clip_[i]      = c[i] > t[i] ? c[i] : t[i];
+      clip_[i + 2U] = c[i + 2U] < t[i + 2U] ? c[i + 2U] : t[i + 2U];
+    }
+    scale_ = static_cast<std::int32_t>(scale);
+    for (std::uint32_t i = 0U; i < 2U; ++i) {
+      // the middle of the viewBox is the middle of the rectangle
+      origin_[i] = (t[i] + t[i + 2U]) * 32 - device(static_cast<fix_type>(static_cast<std::uint32_t>(box_[i]) + static_cast<std::uint32_t>(box_[i + 2U] / 2)), 0);
+    }
+    // the cells are cleared once, every band clears the cells it has used
+    for (std::size_t i = 0U; i < cells_; ++i) {
+      cell_[i] = 0U;
+    }
+    if (body_) {
+      content();
+    }
+  }
+
+
+  /**
+   * Render the document at a position with a scale
+   * \param x X position of the left of the document in device pixel
+   * \param y Y position of the top of the document in device pixel
+   * \param scale Scale factor in 16.16 format
+   * \param clip Clipping in device pixel, nullptr for the size of the document
+   */
+  void render(std::int16_t x, std::int16_t y, scale_type scale, const rect_type* clip)
+  {
+    // the rectangle of the scaled document, its size is rounded to pixel
+    std::int32_t end[2];
+    scale_ = static_cast<std::int32_t>(scale < 0x7FFFFFFFU ? scale : 0x7FFFFFFFU);
+    for (std::uint32_t i = 0U; i < 2U; ++i) {
+      end[i] = (i ? y : x) + ((device(size_[i], 0) + 32) >> 6U);
+      end[i] = end[i] < 32767 ? end[i] : 32767;
+    }
+    const rect_type target = { x, y, static_cast<std::int16_t>(end[0]), static_cast<std::int16_t>(end[1]) };
+    render(target, clip);
+  }
+
+
+  /**
+   * Get the result of the rendering
+   * \return Result
+   */
+  inline result_type result() const
+  {
+    return result_;
+  }
+
+
+  /**
+   * Get the number of paths which are left out
+   * \return Number of paths
+   */
+  inline std::uint16_t skipped() const
+  {
+    return skipped_;
+  }
+};
+
+
 } // namespace detail
 
 
@@ -5883,6 +6933,12 @@ private:
 
 class renderer
 {
+#ifdef SVG_PROFILE_MICRO
+  typedef detail::micro    engine_type;
+#else
+  typedef detail::document engine_type;
+#endif
+
   output&       out_;       // output
   void*         ram_;       // RAM buffer
   std::size_t   size_;      // size of the RAM buffer in bytes
@@ -5916,7 +6972,7 @@ public:
    */
   result_type info(const char* doc, std::size_t len, info_type& info)
   {
-    detail::document d(out_, nullptr, 0U, false);
+    engine_type d(out_, nullptr, 0U, false);
     info.width = info.height = 0U;
     if (d.open(doc, len)) {
       d.info(info);
@@ -5937,7 +6993,7 @@ public:
    */
   result_type render(const char* doc, std::size_t len, std::int16_t x, std::int16_t y, scale_type scale = scale_one, const rect_type* clip = nullptr)
   {
-    detail::document d(out_, ram_, size_, native_);
+    engine_type d(out_, ram_, size_, native_);
     if (d.open(doc, len)) {
       d.render(x, y, scale, clip);
     }
@@ -5957,7 +7013,7 @@ public:
    */
   result_type render(const char* doc, std::size_t len, const rect_type& target, const rect_type* clip = nullptr)
   {
-    detail::document d(out_, ram_, size_, native_);
+    engine_type d(out_, ram_, size_, native_);
     if (d.open(doc, len)) {
       d.render(target, clip);
     }

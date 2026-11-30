@@ -80,6 +80,11 @@
 //
 // every switch removes the according code, see doc/features.md for the sizes
 
+// micro profile: the smallest renderer with 4 to 5 KB of code, for the filled paths of
+// an icon. Of the switches below only the ones for arcs, for color keywords and for
+// anti aliasing have an effect
+//#define SVG_PROFILE_MICRO
+
 // profile for small icons: all switches which are marked with (icon) are set.
 // Paths, basic shapes, groups and transformations with fills and strokes of one
 // color are left, more switches can be set in addition
