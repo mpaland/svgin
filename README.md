@@ -128,6 +128,25 @@ In short:
 | Rejected | Scripts, external references, expansion of entities |
 
 
+## Other SVG Libraries
+
+There are good SVG renderers around, but they are made for systems with a heap and a floating point unit.
+svgin is the one which needs neither, and the only one which is tested with the W3C test suite on the pixel.
+
+| Library | Language | Renders | Heap | Float | Made for | Status (11/2026) | License |
+|---|---|---|---|---|---|---|---|
+| **svgin** | C++11, one header | Yes, own rasterizer | No | No | Microcontrollers | Active | MIT |
+| [nanoSVG](https://github.com/memononen/nanosvg) | C, two headers | Yes, own rasterizer | Yes | Yes | Desktop, games | Maintained, last commit 07/2026 | Zlib |
+| [LunaSVG](https://github.com/sammycage/lunasvg) | C++ | Yes, with PlutoVG | Yes | Yes | Desktop | Active | MIT |
+| [PlutoSVG](https://github.com/sammycage/plutosvg) | C | Yes, with PlutoVG | Yes | Yes | SVG fonts, emoji | Maintained, last commit 05/2026 | MIT |
+| [ThorVG](https://github.com/thorvg/thorvg) | C++ | Yes, vector engine with SVG and Lottie | Yes | Yes | Embedded Linux, larger MCUs | Active | MIT |
+| [LVGL](https://github.com/lvgl/lvgl) SVG | C | Yes, with ThorVG or a GPU | Yes | Yes | LVGL user interfaces | Active | MIT |
+| [resvg](https://github.com/linebender/resvg) | Rust | Yes, the most complete static SVG | Yes | Yes | Desktop, servers | Active | Apache-2.0 |
+| [svgren](https://github.com/cppfw/svgren) | C++ | Yes | Yes | Yes | Desktop | Active | MIT |
+| [SVGirl](https://github.com/jserv/svgirl) | C | No, parser for a list of paths | Yes | Yes | Embedded | Inactive, last commit 04/2024 | MIT |
+
+The status is the activity of the repository in November 2026.
+
 ## A Small Renderer
 
 The complete renderer is about 28 to 38 KB of code. A user interface with a set of icons needs far less, so every
