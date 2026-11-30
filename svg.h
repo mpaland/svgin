@@ -1085,6 +1085,19 @@ public:
 
 
   /**
+   * Get the clip
+   * \param box Left, top, right and bottom of the clip in 26.6 format
+   */
+  inline void window(std::int32_t box[4]) const
+  {
+    box[0] = ox_;
+    box[1] = oy_;
+    box[2] = ox_ + cw_;
+    box[3] = oy_ + ch_;
+  }
+
+
+  /**
    * Begin a shape
    * \param evenodd Fill rule, true for even-odd, false for nonzero
    */
@@ -1447,18 +1460,85 @@ inline void matrix_skew(matrix_type& m, std::uint32_t a, bool y)
 // Traces the geometry of a shape: lines, curves and arcs in user space become
 // the edges of the fill or of the stroke outline in device space.
 // Curves are flattened by forward differences, arcs by a rotating unit vector,
-// both without recursion and with a number of steps out of the device size
+// both without recursion and with a number of steps out of the device size.
+//
+// The outline of a stroke is made in the stroke space, this is the user space
+// or the device space for a non scaling stroke. Every segment of the path has
+// a unit normal n in stroke space, its two sides are the segment moved by
+// +o and -o, where o is the device offset of n. The left side (+o) is traced
+// forward and the right side (-o) backward, joins and caps connect them to
+// closed contours. The edges are emitted as they come, nothing is stored.
+
+// line caps and line joins
+enum {
+  cap_butt = 0,
+  cap_round,
+  cap_square
+};
+
+enum {
+  join_miter = 0,
+  join_round,
+  join_bevel
+};
+
+// parameters of a stroke
+typedef struct tag_stroke_type {
+  fix_type     width;                       // width in user units, in pixel for a non scaling stroke
+  fix_type     miter;                       // miter limit
+  fix_type     offset;                      // dash offset
+  fix_type     dash[SVG_CFG_MAX_DASHES];    // dash and gap lengths
+  std::uint8_t dashes;                      // number of dash lengths, 0 for a solid stroke
+  std::uint8_t cap;                         // line cap
+  std::uint8_t join;                        // line join
+  bool         fixed;                       // non scaling stroke
+} stroke_type;
+
 
 class tracer
 {
-  raster&     ras_;       // rasterizer which takes the edges
-  matrix_type m_;         // user space to device space
-  point_type  first_;     // first point of the subpath in device space
-  point_type  cur_;       // actual point in device space
-  point_type  sfirst_;    // first point of the subpath in stroke space
-  point_type  scur_;      // actual point in stroke space
-  bool        device_;    // the stroke space is the device space: fills and non scaling strokes
-  bool        sub_;       // a subpath is open
+  raster&       ras_;       // rasterizer which takes the edges
+  matrix_type   m_;         // user space to device space
+  point_type    first_;     // first point of the subpath in device space
+  point_type    cur_;       // actual point in device space
+  point_type    sfirst_;    // first point of the subpath in stroke space
+  point_type    scur_;      // actual point in stroke space
+  bool          device_;    // the stroke space is the device space: fills and non scaling strokes
+  bool          sub_;       // the subpath has a segment
+#ifdef SVG_SUPPORT_STROKE
+  bool          stroke_;    // true: the outline of a stroke is traced, false: a fill
+  bool          fresh_;     // the subpath is begun by a move and not finished
+  bool          dot_;       // the subpath has a segment without length
+  bool          body_;      // the outline has a segment
+  bool          smooth_;    // the end of the outline is inside of a curve
+  std::uint8_t  cap_;       // line cap
+  std::uint8_t  join_;      // line join
+  std::int32_t  l_[4];      // device offset of a unit normal: x = l0 * nx + l2 * ny, y = l1 * nx + l3 * ny
+  std::int32_t  radius_;    // upper bound of the device offset, 26.6 format
+  std::int32_t  reach_;     // upper bound of the distance of the outline to the path, 26.6 format
+  std::int64_t  half_;      // half stroke width in stroke space
+  std::int64_t  limit_;     // square of the miter limit, 16.16 format
+  std::int32_t  cap_s_;     // rotation step of a round cap, sine and cosine
+  std::int32_t  cap_c_;
+  std::uint32_t cap_n_;     // number of steps of a round cap
+  point_type    pen_;       // end of the outline in device space
+  point_type    pn_;        // normal of the last segment of the outline
+  point_type    po_;        // device offset of the last segment
+  std::int64_t  pl_;        // length of the last segment in stroke space
+  point_type    head_;      // start of the outline in device space
+  point_type    hn_;        // normal of the first segment of the outline
+  point_type    ho_;        // device offset of the first segment
+  std::int64_t  hl_;        // length of the first segment in stroke space
+#ifdef SVG_SUPPORT_DASH
+  std::int64_t  dash_[SVG_CFG_MAX_DASHES];    // dash and gap lengths in stroke space
+  std::int64_t  period_;    // length of the dash pattern
+  std::int64_t  phase_;     // start of the path inside of the dash pattern
+  std::int64_t  left_;      // rest of the actual dash or gap
+  std::uint8_t  dashes_;    // number of dash lengths, 0 for a solid stroke
+  std::uint8_t  index_;     // actual dash length
+  bool          on_;        // true inside of a dash, false inside of a gap
+#endif
+#endif
 
 
   /**
@@ -1499,17 +1579,506 @@ class tracer
   }
 
 
+#ifdef SVG_SUPPORT_STROKE
+
+  /**
+   * Get the unit normal and the length of a segment
+   * \param dx Direction of the segment in stroke space, scaled by 2^scale
+   * \param dy Direction of the segment
+   * \param scale Scale of the direction
+   * \param n Unit normal on the left of the direction, 2.14 format
+   * \param len Length of the segment in stroke space
+   * \return False if the segment has no length
+   */
+  static bool normal(std::int64_t dx, std::int64_t dy, std::uint32_t scale, point_type& n, std::int64_t& len)
+  {
+    const std::int32_t b = static_cast<std::int32_t>(bits(static_cast<std::uint64_t>((dx < 0 ? -dx : dx) | (dy < 0 ? -dy : dy))));
+    if (b == 0) {
+      return false;
+    }
+    // 15 bit are the resolution of the normal, the square root is done in 32 bit
+    const std::int32_t  vx = static_cast<std::int32_t>(b > 15 ? dx >> static_cast<std::uint32_t>(b - 15) : shl(dx, static_cast<std::uint32_t>(15 - b)));
+    const std::int32_t  vy = static_cast<std::int32_t>(b > 15 ? dy >> static_cast<std::uint32_t>(b - 15) : shl(dy, static_cast<std::uint32_t>(15 - b)));
+    const std::int32_t  l  = static_cast<std::int32_t>(isqrt(static_cast<std::uint32_t>(vx * vx + vy * vy)));
+    n.x = (-vy * 16384) / l;
+    n.y = ( vx * 16384) / l;
+    const std::int32_t s = b - 15 - static_cast<std::int32_t>(scale);
+    len = s >= 0 ? shl(l, static_cast<std::uint32_t>(s)) : (s > -31 ? l >> static_cast<std::uint32_t>(-s) : 0);
+    return true;
+  }
+
+
+  /**
+   * Get the device offset of a vector of the unit circle in stroke space
+   * \param x X component
+   * \param y Y component
+   * \param shift Fraction bits of the components: 14 or 30
+   * \return Offset in device space, 26.6 format
+   */
+  inline point_type offset(std::int32_t x, std::int32_t y, std::uint32_t shift) const
+  {
+    const std::int64_t h = 1LL << (shift - 1U);
+    const point_type o = { static_cast<std::int32_t>((static_cast<std::int64_t>(l_[0]) * x + static_cast<std::int64_t>(l_[2]) * y + h) >> shift),
+                           static_cast<std::int32_t>((static_cast<std::int64_t>(l_[1]) * x + static_cast<std::int64_t>(l_[3]) * y + h) >> shift) };
+    return o;
+  }
+
+
+  /**
+   * Add an edge of the outline, relative to a point
+   * \param v Point in device space
+   * \param a Start of the edge, relative to the point
+   * \param b End of the edge, relative to the point
+   * \param forward True for an edge from a to b, false for an edge from b to a
+   */
+  inline void link(const point_type& v, const point_type& a, const point_type& b, bool forward)
+  {
+    const point_type p = { v.x + a.x, v.y + a.y };
+    const point_type q = { v.x + b.x, v.y + b.y };
+    if (forward) {
+      ras_.edge(p, q);
+    }
+    else {
+      ras_.edge(q, p);
+    }
+  }
+
+
+  /**
+   * Add the arc of a round join or cap: the outline from offset a to offset b around a point
+   * \param v Center in device space
+   * \param a Start of the arc, device offset of the unit vector u
+   * \param b End of the arc, device offset of the rotated unit vector
+   * \param ux Unit vector of the start in stroke space, 2.30 format
+   * \param uy Unit vector of the start
+   * \param s Rotation of one step, sine in 2.30 format
+   * \param c Rotation of one step, cosine
+   * \param steps Number of steps to the end of the arc
+   * \param forward Direction of the edges
+   */
+  void round(const point_type& v, point_type a, const point_type& b, std::int32_t ux, std::int32_t uy, std::int32_t s, std::int32_t c,
+             std::uint32_t steps, bool forward)
+  {
+    for (; steps > 1U; --steps) {
+      const std::int32_t x = static_cast<std::int32_t>((static_cast<std::int64_t>(ux) * c - static_cast<std::int64_t>(uy) * s + (UNIT >> 1U)) >> 30U);
+      uy = static_cast<std::int32_t>((static_cast<std::int64_t>(ux) * s + static_cast<std::int64_t>(uy) * c + (UNIT >> 1U)) >> 30U);
+      ux = x;
+      const point_type o = offset(ux, uy, 30U);
+      link(v, a, o, forward);
+      a = o;
+    }
+    link(v, a, b, forward);
+  }
+
+
+  /**
+   * Add the join of two segments of the outline
+   * \param v Vertex of the join in device space
+   * \param n1 Normal of the segment which ends at the vertex
+   * \param o1 Device offset of this segment
+   * \param len1 Length of this segment in stroke space
+   * \param n2 Normal of the segment which starts at the vertex
+   * \param o2 Device offset of this segment
+   * \param len2 Length of this segment in stroke space
+   * \param smooth True if the vertex is inside of a curve: the outer side is round
+   */
+  void join(const point_type& v, const point_type& n1, const point_type& o1, std::int64_t len1,
+            const point_type& n2, const point_type& o2, std::int64_t len2, bool smooth)
+  {
+    // sine and cosine of the turn in 4.28 format
+    const std::int32_t cross = n1.x * n2.y - n1.y * n2.x;
+    const std::int32_t dot   = n1.x * n2.x + n1.y * n2.y;
+    // the left side is the outer side of a turn to the right
+    const bool left = cross < 0;
+    const point_type a  = { left ? o1.x : -o1.x, left ? o1.y : -o1.y };     // outer side
+    const point_type b  = { left ? o2.x : -o2.x, left ? o2.y : -o2.y };
+    const point_type ia = { -a.x, -a.y };                                   // inner side
+    const point_type ib = { -b.x, -b.y };
+    const point_type z  = { 0, 0 };
+
+    // inner side: the sides of the two segments cross each other
+    const std::int64_t chord = (half_ * (abs32(n2.x - n1.x) + abs32(n2.y - n1.y))) >> 14U;
+    if ((chord <= len1) && (chord <= len2)) {
+      // both segments cover the triangle between the vertex and their ends, so the direct way is exact
+      link(v, ia, ib, !left);
+    }
+    else {
+      // short segments, as in a tight curve: the sides are connected through the vertex and the triangle, which the
+      // normal sweeps by its turn, is added in the same direction. There's no hole in any case
+      link(v, ia, z, !left);
+      link(v, z, ib, !left);
+      link(v, ia, z, !left);
+      link(v, z, ib, !left);
+      link(v, ib, ia, !left);
+    }
+
+    // outer side
+    // the arc is within the flatness if (1 - cos) * radius <= 4 * flatness
+    const bool flat = static_cast<std::int64_t>((1L << 28U) - dot) * radius_ <= (static_cast<std::int64_t>(4 * SVG_CFG_FLATNESS) << 28U);
+    if (!flat && (smooth || (join_ == join_round))) {
+      const std::uint32_t turn = polar(dot, cross, nullptr);
+      const std::int64_t  phi  = static_cast<std::int32_t>(turn);
+      const std::uint32_t n    = arc_steps(static_cast<std::uint64_t>(phi < 0 ? -phi : phi), radius_);
+      std::int32_t s, c;
+      sincos(static_cast<std::uint32_t>(phi / static_cast<std::int64_t>(n)), s, c);
+      round(v, a, b, (left ? n1.x : -n1.x) * 65536, (left ? n1.y : -n1.y) * 65536, s, c, n, left);
+    }
+    else if (!flat && !smooth && (join_ == join_miter) && (limit_ * ((1LL << 28U) + dot) >= (2LL << 44U))) {
+      // the tip of the miter is (n1 + n2) / (1 + cos)
+      const std::int64_t d  = (1LL << 28U) + dot;
+      const std::int32_t mx = static_cast<std::int32_t>(shl(n1.x + n2.x, 28U) / d);
+      const std::int32_t my = static_cast<std::int32_t>(shl(n1.y + n2.y, 28U) / d);
+      const point_type   t  = offset(left ? mx : -mx, left ? my : -my, 14U);
+      link(v, a, t, left);
+      link(v, t, b, left);
+    }
+    else {
+      link(v, a, b, left);
+    }
+  }
+
+
+  /**
+   * Add a cap of the outline
+   * \param v End point of the outline in device space
+   * \param n Normal of the segment at the end
+   * \param o Device offset of the segment
+   * \param start True for the cap at the start, false for the cap at the end of the outline
+   */
+  void cap(const point_type& v, const point_type& n, const point_type& o, bool start)
+  {
+    // the cap runs from the right side to the left side at the start, from the left to the right at the end
+    const point_type a = { start ? -o.x : o.x, start ? -o.y : o.y };
+    const point_type b = { -a.x, -a.y };
+    if (cap_ == cap_round) {
+      round(v, a, b, (start ? -n.x : n.x) * 65536, (start ? -n.y : n.y) * 65536, cap_s_, cap_c_, cap_n_, true);
+    }
+    else if (cap_ == cap_square) {
+      // the tangent out of the outline is the normal turned by 90 degree
+      const point_type t  = offset(start ? -n.y : n.y, start ? n.x : -n.x, 14U);
+      const point_type at = { a.x + t.x, a.y + t.y };
+      const point_type bt = { b.x + t.x, b.y + t.y };
+      link(v, a, at, true);
+      link(v, at, bt, true);
+      link(v, bt, b, true);
+    }
+    else {
+      link(v, a, b, true);
+    }
+  }
+
+
+  /**
+   * Start an outline
+   * \param p Start point in device space
+   * \param n Normal of the direction at the start
+   */
+  inline void start(const point_type& p, const point_type& n)
+  {
+    pen_  = head_ = p;
+    hn_   = n;
+    body_ = false;
+  }
+
+
+  /**
+   * Add a segment to the outline
+   * \param p End of the segment in device space
+   * \param n Normal of the segment
+   * \param len Length of the segment in stroke space
+   * \param smooth True if the end of the segment is inside of a curve
+   */
+  void segment(const point_type& p, const point_type& n, std::int64_t len, bool smooth)
+  {
+    const point_type o = offset(n.x, n.y, 14U);
+    if (body_) {
+      join(pen_, pn_, po_, pl_, n, o, len, smooth_);
+    }
+    else {
+      hn_ = n;
+      ho_ = o;
+      hl_ = len;
+    }
+    // the left side forward, the right side backward
+    const point_type a = { pen_.x + o.x, pen_.y + o.y };
+    const point_type b = { p.x + o.x, p.y + o.y };
+    const point_type c = { p.x - o.x, p.y - o.y };
+    const point_type d = { pen_.x - o.x, pen_.y - o.y };
+    ras_.edge(a, b);
+    ras_.edge(c, d);
+    pen_    = p;
+    pn_     = n;
+    po_     = o;
+    pl_     = len;
+    smooth_ = smooth;
+    body_   = true;
+  }
+
+
+  /**
+   * End the outline
+   * \param closed True to join the end with the start, false for caps
+   * \param dot True to draw the caps of an outline without a segment
+   */
+  void stop(bool closed, bool dot)
+  {
+    if (body_) {
+      if (closed) {
+        join(head_, pn_, po_, pl_, hn_, ho_, hl_, false);
+      }
+      else {
+        cap(head_, hn_, ho_, true);
+        cap(pen_, pn_, po_, false);
+      }
+    }
+    else if (dot && (cap_ != cap_butt)) {
+      const point_type o = offset(hn_.x, hn_.y, 14U);
+      cap(head_, hn_, o, true);
+      cap(head_, hn_, o, false);
+    }
+    body_ = false;
+  }
+
+
+#ifdef SVG_SUPPORT_DASH
+
+  /**
+   * Go to the next dash or gap of the pattern
+   */
+  inline void next()
+  {
+    index_ = static_cast<std::uint8_t>(index_ + 1U < dashes_ ? index_ + 1U : 0U);
+    left_  = dash_[index_];
+    on_    = !on_;
+  }
+
+
+  /**
+   * Skip a length of the path in the dash pattern, nothing is drawn
+   * \param len Length in stroke space
+   */
+  void skip(std::int64_t len)
+  {
+    // the pattern repeats
+    len %= period_;
+    while (len > 0) {
+      if (len < left_) {
+        left_ -= len;
+        return;
+      }
+      len -= left_;
+      next();
+    }
+  }
+
+
+  /**
+   * Get the part of a segment which may be visible
+   * \param a Start of the segment in device space
+   * \param b End of the segment in device space
+   * \param len Length of the segment in stroke space
+   * \param from Start of the part, 0 to len
+   * \param to End of the part, below from if nothing is visible
+   */
+  void visible(const point_type& a, const point_type& b, std::int64_t len, std::int64_t& from, std::int64_t& to) const
+  {
+    std::int32_t box[4];
+    ras_.window(box);
+    from = 0;
+    to   = len;
+    for (std::uint32_t i = 0U; i < 2U; ++i) {
+      const std::int64_t lo = static_cast<std::int64_t>(box[i]) - reach_;
+      const std::int64_t hi = static_cast<std::int64_t>(box[i + 2U]) + reach_;
+      const std::int64_t s  = i ? a.y : a.x;
+      const std::int64_t d  = (i ? b.y : b.x) - s;
+      if (d == 0) {
+        if ((s < lo) || (s > hi)) {
+          to = -1;
+        }
+        continue;
+      }
+      // positions where the segment enters and leaves the range
+      const std::int64_t t0 = ((d > 0 ? lo : hi) - s) * len / d;
+      const std::int64_t t1 = ((d > 0 ? hi : lo) - s) * len / d + 1;
+      from = t0 > from ? t0 : from;
+      to   = t1 < to ? t1 : to;
+    }
+  }
+
+
+  /**
+   * Add a segment of the path to the dashes
+   * \param p End of the segment in device space
+   * \param n Normal of the segment
+   * \param len Length of the segment in stroke space
+   * \param smooth True if the end of the segment is inside of a curve
+   */
+  void dash(const point_type& p, const point_type& n, std::int64_t len, bool smooth)
+  {
+    const point_type a = cur_;
+    std::int64_t from, to;
+    visible(a, p, len, from, to);
+    if (from >= to) {
+      from = to = len;
+    }
+    std::int64_t pos = 0;
+    while (pos < len) {
+      if ((pos < from) || (pos >= to)) {
+        // a part which is not visible is skipped without its dashes
+        const std::int64_t to_pos = pos < from ? from : len;
+        stop(false, false);
+        skip(to_pos - pos);
+        pos = to_pos;
+        if (on_) {
+          start(at(a, p, pos, len), n);
+        }
+        continue;
+      }
+      const std::int64_t take = left_ < to - pos ? left_ : to - pos;
+      pos   += take;
+      left_ -= take;
+      if (on_ && take) {
+        segment(at(a, p, pos, len), n, take, smooth && (pos == len));
+      }
+      if (left_ == 0) {
+        // end of the dash or of the gap
+        if (on_) {
+          stop(false, true);
+        }
+        next();
+        if (on_) {
+          start(at(a, p, pos, len), n);
+        }
+      }
+    }
+  }
+
+
+  /**
+   * Get a point of a segment
+   * \param a Start of the segment in device space
+   * \param b End of the segment in device space
+   * \param pos Position of the point, 0 to len
+   * \param len Length of the segment
+   * \return Point in device space
+   */
+  static inline point_type at(const point_type& a, const point_type& b, std::int64_t pos, std::int64_t len)
+  {
+    const point_type p = { a.x + static_cast<std::int32_t>((static_cast<std::int64_t>(b.x) - a.x) * pos / len),
+                           a.y + static_cast<std::int32_t>((static_cast<std::int64_t>(b.y) - a.y) * pos / len) };
+    return pos >= len ? b : p;
+  }
+
+#endif  // SVG_SUPPORT_DASH
+#endif  // SVG_SUPPORT_STROKE
+
+
+#ifdef SVG_SUPPORT_STROKE
+
+  /**
+   * Enter the subpath of a stroke with its first direction
+   * \param n Normal of the direction
+   */
+  inline void enter(const point_type& n)
+  {
+    if (!sub_) {
+      sub_ = true;
+      start(cur_, n);
+#ifdef SVG_SUPPORT_DASH
+      if (dashes_) {
+        index_ = 0U;
+        left_  = dash_[0];
+        on_    = true;
+        skip(phase_);
+      }
+#endif
+    }
+  }
+
+
+  /**
+   * Set the tangent of the path at the actual point, where a curve starts or ends.
+   * The chords of a curve differ from its tangents at the ends by half a step, but the caps and the
+   * joins at the ends of a curve are made with the true direction of the path
+   * \param dx Direction of the path in stroke space, any scale
+   * \param dy Direction of the path
+   * \param first True at the start of a curve, false at its end
+   */
+  void tangent(std::int64_t dx, std::int64_t dy, bool first)
+  {
+    point_type   n;
+    std::int64_t len;
+    if (!stroke_ || !normal(dx, dy, 0U, n, len)) {
+      return;
+    }
+    if (first) {
+      enter(n);
+    }
+#ifdef SVG_SUPPORT_DASH
+    if (dashes_ && !on_) {
+      return;
+    }
+#endif
+    if (!sub_) {
+      return;
+    }
+    // the direction of the outline turns without a segment: a join to the curve is round, a join to the path is a corner
+    const point_type o = offset(n.x, n.y, 14U);
+    if (body_) {
+      join(pen_, pn_, po_, pl_, n, o, 0, first ? smooth_ : true);
+    }
+    else {
+      hn_ = n;
+      ho_ = o;
+      hl_ = 0;
+    }
+    pn_     = n;
+    po_     = o;
+    pl_     = 0;
+    smooth_ = first;
+    body_   = true;
+  }
+
+#endif  // SVG_SUPPORT_STROKE
+
+
   /**
    * Take the next vertex of the subpath
    * \param s Vertex in stroke space
-   * \param dx Direction of the segment to the vertex in stroke space, any scale
+   * \param dx Direction of the segment to the vertex in stroke space, scaled by 2^scale
    * \param dy Direction of the segment
+   * \param scale Scale of the direction
    * \param smooth True if the vertex is inside of a curve, false if it is a corner of the path
    */
-  void vertex(const point_type& s, std::int64_t dx, std::int64_t dy, bool smooth)
+  void vertex(const point_type& s, std::int64_t dx, std::int64_t dy, std::uint32_t scale, bool smooth)
   {
-    (void)dx; (void)dy; (void)smooth;
     const point_type p = device_ ? s : matrix_map(m_, s.x, s.y);
+#ifdef SVG_SUPPORT_STROKE
+    if (stroke_) {
+      point_type   n;
+      std::int64_t len;
+      if (!normal(dx, dy, scale, n, len)) {
+        dot_ = true;
+      }
+      else {
+        enter(n);
+#ifdef SVG_SUPPORT_DASH
+        if (dashes_) {
+          dash(p, n, len, smooth);
+        }
+        else
+#endif
+        {
+          segment(p, n, len, smooth);
+        }
+      }
+      cur_  = p;
+      scur_ = s;
+      return;
+    }
+#else
+    (void)dx; (void)dy; (void)scale; (void)smooth;
+#endif
     sub_ = true;
     ras_.edge(cur_, p);
     cur_  = p;
@@ -1523,7 +2092,33 @@ class tracer
    */
   void finish(bool closed)
   {
+#ifdef SVG_SUPPORT_STROKE
+    if (stroke_) {
+      if (closed && sub_ && ((scur_.x != sfirst_.x) || (scur_.y != sfirst_.y))) {
+        // the closing segment
+        vertex(sfirst_, static_cast<std::int64_t>(sfirst_.x) - scur_.x, static_cast<std::int64_t>(sfirst_.y) - scur_.y, 0U, false);
+      }
+      if (sub_) {
+#ifdef SVG_SUPPORT_DASH
+        // the first and the last dash of a closed subpath are not joined
+        stop(closed && !dashes_, false);
+#else
+        stop(closed, false);
+#endif
+      }
+      else if (fresh_ && (dot_ || closed)) {
+        // a subpath without length is a dot, if the cap is not butt: its direction is the x axis
+        const point_type n = { 0, 16384 };
+        start(cur_, n);
+        stop(false, true);
+      }
+      dot_   = false;
+      fresh_ = false;
+    }
+    else
+#else
     (void)closed;
+#endif
     if (sub_) {
       // a fill is always closed
       ras_.edge(cur_, first_);
@@ -1573,6 +2168,12 @@ class tracer
     std::int64_t x   = shl(p0.x, 3U * k);
     std::int64_t y   = shl(p0.y, 3U * k);
     const std::int64_t half = (1LL << (3U * k)) >> 1U;
+#ifdef SVG_SUPPORT_STROKE
+    // the tangents at the ends are the first control points which differ from the end points
+    const point_type& t0 = ((p1.x != p0.x) || (p1.y != p0.y)) ? p1 : (((p2.x != p0.x) || (p2.y != p0.y)) ? p2 : p3);
+    const point_type& t3 = ((p2.x != p3.x) || (p2.y != p3.y)) ? p2 : (((p1.x != p3.x) || (p1.y != p3.y)) ? p1 : p0);
+    tangent(static_cast<std::int64_t>(t0.x) - p0.x, static_cast<std::int64_t>(t0.y) - p0.y, true);
+#endif
     for (std::uint32_t i = (1U << k) - 1U; i; --i) {
       const std::int64_t dx = d1x, dy = d1y;
       x   += d1x;
@@ -1582,9 +2183,13 @@ class tracer
       d2x += 6 * c3x;
       d2y += 6 * c3y;
       const point_type p = { static_cast<std::int32_t>((x + half) >> (3U * k)), static_cast<std::int32_t>((y + half) >> (3U * k)) };
-      vertex(p, dx, dy, true);
+      // the difference is the chord with all its bits
+      vertex(p, dx, dy, 3U * k, true);
     }
-    vertex(p3, d1x, d1y, false);
+    vertex(p3, d1x, d1y, 3U * k, false);
+#ifdef SVG_SUPPORT_STROKE
+    tangent(static_cast<std::int64_t>(p3.x) - t3.x, static_cast<std::int64_t>(p3.y) - t3.y, false);
+#endif
   }
 
 
@@ -1598,9 +2203,12 @@ class tracer
    */
   inline bool hidden(const point_type& p0, const point_type& p1, const point_type& p2, const point_type& p3) const
   {
-    if (!device_) {
+#ifdef SVG_SUPPORT_STROKE
+    if (stroke_) {
+      // the outline of a stroke has its own geometry
       return false;
     }
+#endif
     const std::int32_t x0 = p0.x < p1.x ? p0.x : p1.x, x1 = p0.x < p1.x ? p1.x : p0.x;
     const std::int32_t x2 = p2.x < p3.x ? p2.x : p3.x, x3 = p2.x < p3.x ? p3.x : p2.x;
     const std::int32_t y0 = p0.y < p1.y ? p0.y : p1.y, y1 = p0.y < p1.y ? p1.y : p0.y;
@@ -1622,10 +2230,22 @@ class tracer
   {
     const std::int32_t  ru = size(u);
     const std::int32_t  rv = size(v);
-    const std::int64_t  n  = arc_steps(static_cast<std::uint64_t>(sweep < 0 ? -sweep : sweep), ru > rv ? ru : rv);
+#ifdef SVG_SUPPORT_STROKE
+    // the outer side of a stroke has a bigger radius
+    const std::int32_t  r  = (ru > rv ? ru : rv) + (stroke_ ? radius_ : 0);
+#else
+    const std::int32_t  r  = ru > rv ? ru : rv;
+#endif
+    const std::int64_t  n  = arc_steps(static_cast<std::uint64_t>(sweep < 0 ? -sweep : sweep), r);
     std::int32_t ss, sc, rs, rc;
     sincos(start, ss, sc);
     sincos(static_cast<std::uint32_t>(sweep / n), rs, rc);
+#ifdef SVG_SUPPORT_STROKE
+    // the tangent is the derivative of the ellipse in the direction of the arc
+    const std::int64_t dir = sweep < 0 ? -1 : 1;
+    tangent(dir * (static_cast<std::int64_t>(v.x) * sc - static_cast<std::int64_t>(u.x) * ss),
+            dir * (static_cast<std::int64_t>(v.y) * sc - static_cast<std::int64_t>(u.y) * ss), true);
+#endif
     for (std::int64_t i = n; i; --i) {
       // rotate the unit vector by one step
       const std::int32_t nc = static_cast<std::int32_t>((static_cast<std::int64_t>(sc) * rc - static_cast<std::int64_t>(ss) * rs + (UNIT >> 1U)) >> 30U);
@@ -1636,14 +2256,18 @@ class tracer
       sc = nc;
       ss = ns;
       if (i == 1) {
-        vertex(end, dx, dy, false);
+        vertex(end, dx, dy, 30U, false);
       }
       else {
         const point_type p = { sat(c.x + ((static_cast<std::int64_t>(u.x) * sc + static_cast<std::int64_t>(v.x) * ss + (UNIT >> 1U)) >> 30U)),
                                sat(c.y + ((static_cast<std::int64_t>(u.y) * sc + static_cast<std::int64_t>(v.y) * ss + (UNIT >> 1U)) >> 30U)) };
-        vertex(p, dx, dy, true);
+        vertex(p, dx, dy, 30U, true);
       }
     }
+#ifdef SVG_SUPPORT_STROKE
+    tangent(dir * (static_cast<std::int64_t>(v.x) * sc - static_cast<std::int64_t>(u.x) * ss),
+            dir * (static_cast<std::int64_t>(v.y) * sc - static_cast<std::int64_t>(u.y) * ss), false);
+#endif
   }
 
 
@@ -1677,6 +2301,40 @@ public:
     , scur_()
     , device_(true)
     , sub_(false)
+#ifdef SVG_SUPPORT_STROKE
+    , stroke_(false)
+    , fresh_(false)
+    , dot_(false)
+    , body_(false)
+    , smooth_(false)
+    , cap_(cap_butt)
+    , join_(join_miter)
+    , l_()
+    , radius_(0)
+    , reach_(0)
+    , half_(0)
+    , limit_(0)
+    , cap_s_(0)
+    , cap_c_(0)
+    , cap_n_(1U)
+    , pen_()
+    , pn_()
+    , po_()
+    , pl_(0)
+    , head_()
+    , hn_()
+    , ho_()
+    , hl_(0)
+#ifdef SVG_SUPPORT_DASH
+    , dash_()
+    , period_(0)
+    , phase_(0)
+    , left_(0)
+    , dashes_(0U)
+    , index_(0U)
+    , on_(false)
+#endif
+#endif
   { }
 
 
@@ -1689,8 +2347,103 @@ public:
     m_      = m;
     device_ = true;
     sub_    = false;
+#ifdef SVG_SUPPORT_STROKE
+    stroke_ = false;
+#endif
     first_  = cur_ = sfirst_ = scur_ = space(0, 0);
   }
+
+
+#ifdef SVG_SUPPORT_STROKE
+
+  /**
+   * Begin the geometry of a stroke
+   * \param m Matrix of the user space
+   * \param stroke Parameters of the stroke, the width is > 0
+   */
+  void begin(const matrix_type& m, const stroke_type& stroke)
+  {
+    m_      = m;
+    device_ = stroke.fixed;
+    sub_    = false;
+    stroke_ = true;
+    fresh_  = false;
+    dot_    = false;
+    body_   = false;
+    cap_    = stroke.cap;
+    join_   = stroke.join;
+    first_  = cur_ = matrix_map(m_, 0, 0);
+    sfirst_ = scur_ = space(0, 0);
+
+    // the device offsets of the unit normals (1, 0) and (0, 1)
+    const fix_type half = stroke.width / 2;
+    const point_type ox = matrix_vector(m_, half, 0);
+    const point_type oy = matrix_vector(m_, 0, half);
+    l_[0] = device_ ? half >> 10U : ox.x;
+    l_[1] = device_ ? 0 : ox.y;
+    l_[2] = device_ ? 0 : oy.x;
+    l_[3] = device_ ? half >> 10U : oy.y;
+    half_ = device_ ? half >> 10U : half;
+    const std::int32_t rx = abs32(l_[0]) + abs32(l_[1]);
+    const std::int32_t ry = abs32(l_[2]) + abs32(l_[3]);
+    radius_ = rx > ry ? rx : ry;
+
+    // the miter limit is 1 at least, the stroke reaches the tip of a miter or the corner of a square cap
+    const fix_type limit = stroke.miter < FIX_ONE ? FIX_ONE : (stroke.miter > 100 * FIX_ONE ? 100 * FIX_ONE : stroke.miter);
+    limit_ = fix_mul(limit, limit);
+    const std::int64_t reach = (static_cast<std::int64_t>(radius_) * (join_ == join_miter ? (limit < 2 * FIX_ONE ? 2 * FIX_ONE : limit) : 2 * FIX_ONE)) >> 16U;
+    reach_ = device(reach + 64);
+
+    // a round cap is a half turn
+    cap_n_ = arc_steps(0x80000000U, radius_);
+    sincos(0U - 0x80000000U / cap_n_, cap_s_, cap_c_);
+
+#ifdef SVG_SUPPORT_DASH
+    // an odd number of dash lengths is repeated to get an even number
+    dashes_ = stroke.dashes;
+    period_ = 0;
+    for (std::uint32_t i = 0U; i < dashes_; ++i) {
+      dash_[i] = device_ ? stroke.dash[i] >> 10U : stroke.dash[i];
+      period_ += dash_[i];
+      if (dash_[i] < 0) {
+        // not a valid pattern
+        dashes_ = 0U;
+      }
+    }
+    period_ *= (dashes_ & 1U) ? 2 : 1;
+    if (!dashed(m_, stroke)) {
+      dashes_ = 0U;
+    }
+    else {
+      phase_ = (device_ ? stroke.offset >> 10U : stroke.offset) % period_;
+      phase_ = phase_ < 0 ? phase_ + period_ : phase_;
+    }
+#endif
+  }
+
+
+  /**
+   * Check if a stroke is drawn with dashes: the dash pattern needs a length of one pixel at least,
+   * a shorter pattern is drawn as solid stroke, which also limits the number of dashes
+   * \param m Matrix of the user space
+   * \param stroke Parameters of the stroke
+   * \return True if the stroke is dashed
+   */
+  static bool dashed(const matrix_type& m, const stroke_type& stroke)
+  {
+    std::int64_t period = 0;
+    for (std::uint32_t i = 0U; i < stroke.dashes; ++i) {
+      period += stroke.dash[i];
+    }
+    if (stroke.fixed) {
+      return period >= FIX_ONE;
+    }
+    const point_type x = matrix_vector(m, sat(period), 0);
+    const point_type y = matrix_vector(m, 0, sat(period));
+    return (abs32(x.x) + abs32(x.y) >= 64) || (abs32(y.x) + abs32(y.y) >= 64);
+  }
+
+#endif  // SVG_SUPPORT_STROKE
 
 
   /**
@@ -1712,6 +2465,9 @@ public:
     finish(false);
     sfirst_ = scur_ = space(x, y);
     first_  = cur_  = device_ ? scur_ : matrix_map(m_, x, y);
+#ifdef SVG_SUPPORT_STROKE
+    fresh_  = true;
+#endif
   }
 
 
@@ -1723,7 +2479,7 @@ public:
   void line_to(fix_type x, fix_type y)
   {
     const point_type s = space(x, y);
-    vertex(s, static_cast<std::int64_t>(s.x) - scur_.x, static_cast<std::int64_t>(s.y) - scur_.y, false);
+    vertex(s, static_cast<std::int64_t>(s.x) - scur_.x, static_cast<std::int64_t>(s.y) - scur_.y, 0U, false);
   }
 
 

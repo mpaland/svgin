@@ -61,6 +61,7 @@ if(SVG_BUILD_TESTS)
     test/test_fixed.cpp
     test/test_raster.cpp
     test/test_shapes.cpp
+    test/test_stroke.cpp
     test/test_transform.cpp
   )
 
