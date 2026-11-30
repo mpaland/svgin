@@ -181,6 +181,7 @@ ctest --test-dir build
 | Feature switches | The icon profile and the smallest renderer render icons with the same pixels, every switch compiles without a warning |
 | Constraints | The object file of the renderer is compiled without floating point registers, exceptions and RTTI, and its symbols are checked: no heap, no library |
 | Fuzzer | libFuzzer with ASan and UBSan: `cmake -DSVG_BUILD_FUZZER=ON` |
+| Benchmark | `svg_bench` prints the time of a rendering for a set of icons and for the test suite |
 
 
 ## License

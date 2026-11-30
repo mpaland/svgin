@@ -143,6 +143,11 @@ if(SVG_BUILD_TESTS)
     string(TOLOWER ${feature} name)
     svg_freestanding_target(svg_freestanding_no_${name} SVG_DISABLE_SUPPORT_${feature})
   endforeach()
+
+  # the benchmark: svg_bench [size of the RAM buffer in bytes]
+  add_executable(svg_bench test/benchmark.cpp)
+  svg_test_target(svg_bench)
+  target_compile_definitions(svg_bench PRIVATE SVG_W3C_DIR="${SVG_W3C_DIR}" SVG_W3C_MANIFEST="${CMAKE_CURRENT_SOURCE_DIR}/test/w3c/manifest.txt")
 endif()
 
 
