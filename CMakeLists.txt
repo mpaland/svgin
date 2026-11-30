@@ -59,10 +59,13 @@ if(SVG_BUILD_TESTS)
   set(SVG_TEST_SOURCES
     test/test_common.cpp
     test/test_fixed.cpp
+    test/test_number.cpp
+    test/test_path.cpp
     test/test_raster.cpp
     test/test_shapes.cpp
     test/test_stroke.cpp
     test/test_transform.cpp
+    test/test_xml.cpp
   )
 
   # the Catch main() is compiled only once and without our warning flags

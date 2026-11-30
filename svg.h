@@ -2657,6 +2657,957 @@ public:
 };
 
 
+///////////////////////////////////////////////////////////////////////////////
+// X M L
+//
+// Pull tokenizer for the tags and attributes of a document. The document is
+// not copied and not modified, names and values are slices of it. Text,
+// comments, processing instructions, CDATA and the document type are skipped,
+// entities are not expanded. Any input is accepted, the tokenizer always
+// makes progress and never reads beyond the end
+
+// a part of the document
+typedef struct tag_slice_type {
+  const char* begin;
+  const char* end;
+} slice_type;
+
+
+/**
+ * Check a character for white space
+ * \param c Character
+ * \return True for space, tab, line feed and carriage return
+ */
+inline bool is_space(char c)
+{
+  return (c == ' ') || (c == '\t') || (c == '\n') || (c == '\r');
+}
+
+
+/**
+ * Check a character for a digit
+ * \param c Character
+ * \return True for 0 to 9
+ */
+inline bool is_digit(char c)
+{
+  return (c >= '0') && (c <= '9');
+}
+
+
+/**
+ * Compare a slice with a text
+ * \param s Slice
+ * \param text Text, zero terminated
+ * \return True if the slice is the text
+ */
+inline bool equal(const slice_type& s, const char* text)
+{
+  const char* p = s.begin;
+  for (; (p < s.end) && *text; ++p, ++text) {
+    if (*p != *text) {
+      return false;
+    }
+  }
+  return (p == s.end) && !*text;
+}
+
+
+/**
+ * Compare two slices
+ * \param a Slice
+ * \param b Slice
+ * \return True if the slices have the same content
+ */
+inline bool equal(const slice_type& a, const slice_type& b)
+{
+  if (a.end - a.begin != b.end - b.begin) {
+    return false;
+  }
+  for (const char* p = a.begin, * q = b.begin; p < a.end; ++p, ++q) {
+    if (*p != *q) {
+      return false;
+    }
+  }
+  return true;
+}
+
+
+/**
+ * Remove the white space at both ends of a slice
+ * \param s Slice
+ * \return Slice without leading and trailing white space
+ */
+inline slice_type trim(slice_type s)
+{
+  while ((s.begin < s.end) && is_space(*s.begin)) {
+    ++s.begin;
+  }
+  while ((s.begin < s.end) && is_space(s.end[-1])) {
+    --s.end;
+  }
+  return s;
+}
+
+
+class xml
+{
+  const char* pos_;     // actual position
+  const char* end_;     // end of the document
+  const char* tag_;     // start of the last tag
+  budget&     work_;    // work limit, a unit is a byte of the document
+  bool        inside_;  // inside of a start tag, the attributes are not read completely
+  bool        empty_;   // the last start tag was an empty element tag
+
+
+  /**
+   * Check the text at the actual position
+   * \param text Text, zero terminated
+   * \return True if the document goes on with the text
+   */
+  inline bool match(const char* text) const
+  {
+    const char* p = pos_;
+    for (; *text; ++p, ++text) {
+      if ((p >= end_) || (*p != *text)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+
+  /**
+   * Skip all up to the end of a text
+   * \param text Text, zero terminated
+   */
+  inline void behind(const char* text)
+  {
+    for (; pos_ < end_; ++pos_) {
+      if (match(text)) {
+        while (*text++) {
+          ++pos_;
+        }
+        return;
+      }
+    }
+  }
+
+
+  /**
+   * Skip a declaration like the document type, it may have quoted strings and an internal subset in brackets
+   */
+  void declaration()
+  {
+    std::uint32_t depth = 0U;
+    char          quote = 0;
+    for (; pos_ < end_; ++pos_) {
+      const char c = *pos_;
+      if (quote) {
+        quote = c == quote ? 0 : quote;
+      }
+      else if ((c == '"') || (c == '\'')) {
+        quote = c;
+      }
+      else if (c == '[') {
+        ++depth;
+      }
+      else if (c == ']') {
+        depth -= depth ? 1U : 0U;
+      }
+      else if ((c == '>') && !depth) {
+        ++pos_;
+        return;
+      }
+    }
+  }
+
+
+  /**
+   * Charge the read bytes to the work limit
+   * \param from Position before the bytes were read
+   * \return True if the limit is not reached, at the limit the document is at its end
+   */
+  inline bool charge(const char* from)
+  {
+    if (!work_.spend(static_cast<std::uint32_t>(pos_ - from) + 1U)) {
+      pos_    = end_;
+      inside_ = false;
+      return false;
+    }
+    return true;
+  }
+
+public:
+
+  // tokens
+  enum {
+    tag_open = 0,   // start tag or empty element tag, its attributes follow
+    tag_close,      // end tag
+    tag_end         // end of the document
+  };
+
+
+  /**
+   * ctor
+   * \param work Work limit
+   */
+  explicit xml(budget& work)
+    : pos_(nullptr)
+    , end_(nullptr)
+    , tag_(nullptr)
+    , work_(work)
+    , inside_(false)
+    , empty_(false)
+  { }
+
+
+  /**
+   * Set the document or a part of it
+   * \param begin Start, the position is set to it
+   * \param end End
+   */
+  inline void set(const char* begin, const char* end)
+  {
+    pos_    = begin;
+    end_    = begin ? end : nullptr;
+    tag_    = begin;
+    inside_ = false;
+    empty_  = false;
+  }
+
+
+  /**
+   * Get the position: the start of the last tag, or behind the last tag if it is read completely
+   * \return Position
+   */
+  inline const char* tell() const
+  {
+    return inside_ ? tag_ : pos_;
+  }
+
+
+  /**
+   * Get the start of the last tag
+   * \return Position of the '<' of the tag
+   */
+  inline const char* tag() const
+  {
+    return tag_;
+  }
+
+
+  /**
+   * Set the position
+   * \param pos Position inside of the document, outside of a tag
+   */
+  inline void seek(const char* pos)
+  {
+    pos_    = pos;
+    inside_ = false;
+    empty_  = false;
+  }
+
+
+  /**
+   * Get the next tag
+   * \param name Name of the element
+   * \return tag_open, tag_close or tag_end
+   */
+  int next(slice_type& name)
+  {
+    slice_type a, v;
+    while (inside_ && attr(a, v)) {
+      // the rest of the last start tag is skipped
+    }
+    for (;;) {
+      const char* from = pos_;
+      while ((pos_ < end_) && (*pos_ != '<')) {
+        ++pos_;
+      }
+      tag_ = pos_;
+      if ((end_ - pos_ < 2) || !charge(from)) {
+        pos_ = end_;
+        return tag_end;
+      }
+      ++pos_;
+      if (*pos_ == '!') {
+        if (match("!--")) {
+          pos_ += 3;
+          behind("-->");
+        }
+        else if (match("![CDATA[")) {
+          behind("]]>");
+        }
+        else {
+          declaration();
+        }
+      }
+      else if (*pos_ == '?') {
+        behind("?>");
+      }
+      else {
+        const bool close = *pos_ == '/';
+        pos_ += close ? 1 : 0;
+        name.begin = pos_;
+        while ((pos_ < end_) && !is_space(*pos_) && (*pos_ != '/') && (*pos_ != '>') && (*pos_ != '<')) {
+          ++pos_;
+        }
+        name.end = pos_;
+        if (close) {
+          // an end tag has no attributes
+          while ((pos_ < end_) && (*pos_ != '>') && (*pos_ != '<')) {
+            ++pos_;
+          }
+          pos_ += ((pos_ < end_) && (*pos_ == '>')) ? 1 : 0;
+          (void)charge(tag_);
+          return tag_close;
+        }
+        if (name.begin < name.end) {
+          inside_ = true;
+          empty_  = false;
+          (void)charge(tag_);
+          return tag_open;
+        }
+        // a '<' without a name is text
+      }
+      (void)charge(tag_);
+    }
+  }
+
+
+  /**
+   * Get the next attribute of the last start tag
+   * \param name Name of the attribute
+   * \param value Value of the attribute without its quotes, empty if the attribute has no value
+   * \return True if there's an attribute, false at the end of the tag
+   */
+  bool attr(slice_type& name, slice_type& value)
+  {
+    const char* from = pos_;
+    while (inside_) {
+      while ((pos_ < end_) && is_space(*pos_)) {
+        ++pos_;
+      }
+      if ((pos_ >= end_) || (*pos_ == '<')) {
+        // the tag is not closed
+        inside_ = false;
+      }
+      else if (*pos_ == '>') {
+        ++pos_;
+        inside_ = false;
+      }
+      else if (*pos_ == '/') {
+        ++pos_;
+        if ((pos_ < end_) && (*pos_ == '>')) {
+          ++pos_;
+          inside_ = false;
+          empty_  = true;
+        }
+      }
+      else {
+        name.begin = pos_;
+        while ((pos_ < end_) && !is_space(*pos_) && (*pos_ != '=') && (*pos_ != '>') && (*pos_ != '/') && (*pos_ != '<')) {
+          ++pos_;
+        }
+        name.end = pos_;
+        while ((pos_ < end_) && is_space(*pos_)) {
+          ++pos_;
+        }
+        value.begin = value.end = pos_;
+        if ((pos_ < end_) && (*pos_ == '=')) {
+          ++pos_;
+          while ((pos_ < end_) && is_space(*pos_)) {
+            ++pos_;
+          }
+          const char quote = (pos_ < end_) && ((*pos_ == '"') || (*pos_ == '\'')) ? *pos_++ : 0;
+          value.begin = pos_;
+          while ((pos_ < end_) && (quote ? (*pos_ != quote) : (!is_space(*pos_) && (*pos_ != '>')))) {
+            ++pos_;
+          }
+          value.end = pos_;
+          pos_ += (quote && (pos_ < end_)) ? 1 : 0;
+        }
+        return charge(from);
+      }
+    }
+    (void)charge(from);
+    return false;
+  }
+
+
+  /**
+   * Check if the last start tag was an empty element tag, valid after all attributes are read
+   * \return True if the element has no content and no end tag
+   */
+  inline bool empty() const
+  {
+    return empty_;
+  }
+
+
+  /**
+   * Skip the content of the element of the last start tag, the position is behind its end tag
+   */
+  void skip()
+  {
+    slice_type name, value;
+    while (inside_ && attr(name, value)) {
+    }
+    std::uint32_t depth = empty_ ? 0U : 1U;
+    while (depth) {
+      const int token = next(name);
+      if (token == tag_end) {
+        return;
+      }
+      if (token == tag_close) {
+        --depth;
+      }
+      else {
+        while (attr(name, value)) {
+        }
+        depth += empty_ ? 0U : 1U;
+      }
+    }
+  }
+};
+
+
+///////////////////////////////////////////////////////////////////////////////
+// V A L U E S
+//
+// Parsers for the values of attributes. All parsers take the actual position
+// and the end of the value, the position is moved behind the parsed part.
+// A parser which fails doesn't move the position
+
+/**
+ * Skip white space
+ * \param p Position
+ * \param end End of the value
+ */
+inline void skip_space(const char*& p, const char* end)
+{
+  while ((p < end) && is_space(*p)) {
+    ++p;
+  }
+}
+
+
+/**
+ * Skip the separator of a list: white space with one optional comma
+ * \param p Position
+ * \param end End of the value
+ */
+inline void skip_separator(const char*& p, const char* end)
+{
+  skip_space(p, end);
+  if ((p < end) && (*p == ',')) {
+    ++p;
+    skip_space(p, end);
+  }
+}
+
+
+/**
+ * Parse a number
+ * \param p Position
+ * \param end End of the value
+ * \param value Number in 16.16 format, saturated
+ * \return True if there's a number
+ */
+inline bool number(const char*& p, const char* end, fix_type& value)
+{
+  // 2^32 / 10^i
+  static const std::uint32_t TENTH[9] = { 429496729U, 42949672U, 4294967U, 429496U, 42949U, 4294U, 429U, 42U, 4U };
+  const char* s = p;
+  const bool negative = (s < end) && (*s == '-');
+  s += ((s < end) && ((*s == '-') || (*s == '+'))) ? 1 : 0;
+  // the number in 32.32 format
+  std::uint64_t v = 0U;
+  bool digits = false;
+  for (; (s < end) && is_digit(*s); ++s) {
+    v = v < (100000ULL << 32U) ? v * 10U + (static_cast<std::uint64_t>(*s - '0') << 32U) : v;
+    digits = true;
+  }
+  if ((s < end) && (*s == '.')) {
+    const char* f = s + 1;
+    for (std::uint32_t i = 0U; (f < end) && is_digit(*f); ++f, ++i) {
+      v += i < 9U ? static_cast<std::uint32_t>(*f - '0') * TENTH[i] : 0U;
+      digits = true;
+    }
+    s = digits ? f : s;
+  }
+  if (!digits) {
+    return false;
+  }
+  if ((s < end) && ((*s == 'e') || (*s == 'E'))) {
+    const char* e = s + 1;
+    const bool down = (e < end) && (*e == '-');
+    e += ((e < end) && ((*e == '-') || (*e == '+'))) ? 1 : 0;
+    if ((e < end) && is_digit(*e)) {
+      // an exponent, not a unit like em
+      std::uint32_t exp = 0U;
+      for (; (e < end) && is_digit(*e); ++e) {
+        exp = exp < 100U ? exp * 10U + static_cast<std::uint32_t>(*e - '0') : exp;
+      }
+      for (; exp && v; --exp) {
+        if (down) {
+          v = (v + 5U) / 10U;
+        }
+        else if (v < (1ULL << 59U)) {
+          v *= 10U;
+        }
+      }
+      s = e;
+    }
+  }
+  const std::int64_t r = static_cast<std::int64_t>((v + 0x8000U) >> 16U);
+  value = sat(negative ? -r : r);
+  p     = s;
+  return true;
+}
+
+
+/**
+ * Parse a list of numbers
+ * \param p Position
+ * \param end End of the value
+ * \param values Numbers in 16.16 format
+ * \param count Maximum number of numbers
+ * \return Number of numbers
+ */
+inline std::uint32_t numbers(const char*& p, const char* end, fix_type* values, std::uint32_t count)
+{
+  std::uint32_t n = 0U;
+  for (; n < count; ++n) {
+    const char* s = p;
+    if (n) {
+      skip_separator(s, end);
+    }
+    else {
+      skip_space(s, end);
+    }
+    if (!number(s, end, values[n])) {
+      break;
+    }
+    p = s;
+  }
+  return n;
+}
+
+
+/**
+ * Parse a length with an optional unit
+ * \param p Position
+ * \param end End of the value
+ * \param value Length in pixel, 16.16 format, or the percentage
+ * \param percent True if the length is a percentage
+ * \return True if there's a length
+ */
+inline bool length(const char*& p, const char* end, fix_type& value, bool& percent)
+{
+  skip_space(p, end);
+  if (!number(p, end, value)) {
+    return false;
+  }
+  percent = (p < end) && (*p == '%');
+  if (end - p >= 2) {
+    // units per inch in 16.16 format, 0 for pixel
+    const slice_type unit = { p, p + 2 };
+    const fix_type per = equal(unit, "pt") ? 72 * FIX_ONE : (equal(unit, "pc") ? 6 * FIX_ONE : (equal(unit, "mm") ? 1664614 :
+                        (equal(unit, "cm") ? 166461 : (equal(unit, "in") ? FIX_ONE : 0))));
+    if (per) {
+      value = sat(static_cast<std::int64_t>(value) * (SVG_CFG_DPI * FIX_ONE) / per);
+    }
+  }
+  return true;
+}
+
+
+/**
+ * Compare a slice with a keyword without case
+ * \param s Slice
+ * \param keyword Keyword in lower case, zero terminated
+ * \return Negative, 0 or positive if the slice is before, equal to or behind the keyword
+ */
+inline std::int32_t compare(const slice_type& s, const char* keyword)
+{
+  const char* p = s.begin;
+  for (; (p < s.end) && *keyword; ++p, ++keyword) {
+    const char c = ((*p >= 'A') && (*p <= 'Z')) ? static_cast<char>(*p + ('a' - 'A')) : *p;
+    if (c != *keyword) {
+      return c < *keyword ? -1 : 1;
+    }
+  }
+  return p < s.end ? 1 : (*keyword ? -1 : 0);
+}
+
+
+// color keyword
+typedef struct tag_keyword_type {
+  const char*   name;
+  std::uint32_t color;
+} keyword_type;
+
+
+/**
+ * Parse a color
+ * \param s Value of the color: #rgb, #rrggbb, rgb(r, g, b) with integers or percentages, or a keyword
+ * \param color Opaque color in ARGB format
+ * \return True if the value is a color
+ */
+inline bool color(slice_type s, color_type& color)
+{
+  // keywords in alphabetical order
+  static const keyword_type KEYWORD[] = {
+#ifdef SVG_SUPPORT_COLOR_NAMES
+    { "aliceblue", 0xF0F8FFU }, { "antiquewhite", 0xFAEBD7U }, { "aqua", 0x00FFFFU }, { "aquamarine", 0x7FFFD4U },
+    { "azure", 0xF0FFFFU }, { "beige", 0xF5F5DCU }, { "bisque", 0xFFE4C4U }, { "black", 0x000000U },
+    { "blanchedalmond", 0xFFEBCDU }, { "blue", 0x0000FFU }, { "blueviolet", 0x8A2BE2U }, { "brown", 0xA52A2AU },
+    { "burlywood", 0xDEB887U }, { "cadetblue", 0x5F9EA0U }, { "chartreuse", 0x7FFF00U }, { "chocolate", 0xD2691EU },
+    { "coral", 0xFF7F50U }, { "cornflowerblue", 0x6495EDU }, { "cornsilk", 0xFFF8DCU }, { "crimson", 0xDC143CU },
+    { "cyan", 0x00FFFFU }, { "darkblue", 0x00008BU }, { "darkcyan", 0x008B8BU }, { "darkgoldenrod", 0xB8860BU },
+    { "darkgray", 0xA9A9A9U }, { "darkgreen", 0x006400U }, { "darkgrey", 0xA9A9A9U }, { "darkkhaki", 0xBDB76BU },
+    { "darkmagenta", 0x8B008BU }, { "darkolivegreen", 0x556B2FU }, { "darkorange", 0xFF8C00U }, { "darkorchid", 0x9932CCU },
+    { "darkred", 0x8B0000U }, { "darksalmon", 0xE9967AU }, { "darkseagreen", 0x8FBC8FU }, { "darkslateblue", 0x483D8BU },
+    { "darkslategray", 0x2F4F4FU }, { "darkslategrey", 0x2F4F4FU }, { "darkturquoise", 0x00CED1U }, { "darkviolet", 0x9400D3U },
+    { "deeppink", 0xFF1493U }, { "deepskyblue", 0x00BFFFU }, { "dimgray", 0x696969U }, { "dimgrey", 0x696969U },
+    { "dodgerblue", 0x1E90FFU }, { "firebrick", 0xB22222U }, { "floralwhite", 0xFFFAF0U }, { "forestgreen", 0x228B22U },
+    { "fuchsia", 0xFF00FFU }, { "gainsboro", 0xDCDCDCU }, { "ghostwhite", 0xF8F8FFU }, { "gold", 0xFFD700U },
+    { "goldenrod", 0xDAA520U }, { "gray", 0x808080U }, { "green", 0x008000U }, { "greenyellow", 0xADFF2FU },
+    { "grey", 0x808080U }, { "honeydew", 0xF0FFF0U }, { "hotpink", 0xFF69B4U }, { "indianred", 0xCD5C5CU },
+    { "indigo", 0x4B0082U }, { "ivory", 0xFFFFF0U }, { "khaki", 0xF0E68CU }, { "lavender", 0xE6E6FAU },
+    { "lavenderblush", 0xFFF0F5U }, { "lawngreen", 0x7CFC00U }, { "lemonchiffon", 0xFFFACDU }, { "lightblue", 0xADD8E6U },
+    { "lightcoral", 0xF08080U }, { "lightcyan", 0xE0FFFFU }, { "lightgoldenrodyellow", 0xFAFAD2U }, { "lightgray", 0xD3D3D3U },
+    { "lightgreen", 0x90EE90U }, { "lightgrey", 0xD3D3D3U }, { "lightpink", 0xFFB6C1U }, { "lightsalmon", 0xFFA07AU },
+    { "lightseagreen", 0x20B2AAU }, { "lightskyblue", 0x87CEFAU }, { "lightslategray", 0x778899U }, { "lightslategrey", 0x778899U },
+    { "lightsteelblue", 0xB0C4DEU }, { "lightyellow", 0xFFFFE0U }, { "lime", 0x00FF00U }, { "limegreen", 0x32CD32U },
+    { "linen", 0xFAF0E6U }, { "magenta", 0xFF00FFU }, { "maroon", 0x800000U }, { "mediumaquamarine", 0x66CDAAU },
+    { "mediumblue", 0x0000CDU }, { "mediumorchid", 0xBA55D3U }, { "mediumpurple", 0x9370DBU }, { "mediumseagreen", 0x3CB371U },
+    { "mediumslateblue", 0x7B68EEU }, { "mediumspringgreen", 0x00FA9AU }, { "mediumturquoise", 0x48D1CCU }, { "mediumvioletred", 0xC71585U },
+    { "midnightblue", 0x191970U }, { "mintcream", 0xF5FFFAU }, { "mistyrose", 0xFFE4E1U }, { "moccasin", 0xFFE4B5U },
+    { "navajowhite", 0xFFDEADU }, { "navy", 0x000080U }, { "oldlace", 0xFDF5E6U }, { "olive", 0x808000U },
+    { "olivedrab", 0x6B8E23U }, { "orange", 0xFFA500U }, { "orangered", 0xFF4500U }, { "orchid", 0xDA70D6U },
+    { "palegoldenrod", 0xEEE8AAU }, { "palegreen", 0x98FB98U }, { "paleturquoise", 0xAFEEEEU }, { "palevioletred", 0xDB7093U },
+    { "papayawhip", 0xFFEFD5U }, { "peachpuff", 0xFFDAB9U }, { "peru", 0xCD853FU }, { "pink", 0xFFC0CBU },
+    { "plum", 0xDDA0DDU }, { "powderblue", 0xB0E0E6U }, { "purple", 0x800080U }, { "red", 0xFF0000U },
+    { "rosybrown", 0xBC8F8FU }, { "royalblue", 0x4169E1U }, { "saddlebrown", 0x8B4513U }, { "salmon", 0xFA8072U },
+    { "sandybrown", 0xF4A460U }, { "seagreen", 0x2E8B57U }, { "seashell", 0xFFF5EEU }, { "sienna", 0xA0522DU },
+    { "silver", 0xC0C0C0U }, { "skyblue", 0x87CEEBU }, { "slateblue", 0x6A5ACDU }, { "slategray", 0x708090U },
+    { "slategrey", 0x708090U }, { "snow", 0xFFFAFAU }, { "springgreen", 0x00FF7FU }, { "steelblue", 0x4682B4U },
+    { "tan", 0xD2B48CU }, { "teal", 0x008080U }, { "thistle", 0xD8BFD8U }, { "tomato", 0xFF6347U },
+    { "turquoise", 0x40E0D0U }, { "violet", 0xEE82EEU }, { "wheat", 0xF5DEB3U }, { "white", 0xFFFFFFU },
+    { "whitesmoke", 0xF5F5F5U }, { "yellow", 0xFFFF00U }, { "yellowgreen", 0x9ACD32U }
+#else
+    { "aqua", 0x00FFFFU }, { "black", 0x000000U }, { "blue", 0x0000FFU }, { "fuchsia", 0xFF00FFU },
+    { "gray", 0x808080U }, { "green", 0x008000U }, { "lime", 0x00FF00U }, { "maroon", 0x800000U },
+    { "navy", 0x000080U }, { "olive", 0x808000U }, { "purple", 0x800080U }, { "red", 0xFF0000U },
+    { "silver", 0xC0C0C0U }, { "teal", 0x008080U }, { "white", 0xFFFFFFU }, { "yellow", 0xFFFF00U }
+#endif
+  };
+
+  s = trim(s);
+  if (s.begin >= s.end) {
+    return false;
+  }
+  if (*s.begin == '#') {
+    // 3 or 6 hex digits
+    std::uint32_t v = 0U;
+    const std::size_t n = static_cast<std::size_t>(s.end - s.begin) - 1U;
+    if ((n != 3U) && (n != 6U)) {
+      return false;
+    }
+    for (const char* p = s.begin + 1; p < s.end; ++p) {
+      const char c = *p;
+      const std::uint32_t d = is_digit(c) ? static_cast<std::uint32_t>(c - '0')
+                            : (((c >= 'a') && (c <= 'f')) ? static_cast<std::uint32_t>(c - 'a') + 10U
+                            : (((c >= 'A') && (c <= 'F')) ? static_cast<std::uint32_t>(c - 'A') + 10U : 16U));
+      if (d > 15U) {
+        return false;
+      }
+      // a digit of the short form is doubled
+      v = n == 3U ? (v << 8U) | (d * 17U) : (v << 4U) | d;
+    }
+    color = 0xFF000000U | v;
+    return true;
+  }
+  const slice_type func = { s.begin, s.end - s.begin >= 4 ? s.begin + 4 : s.end };
+  if (compare(func, "rgb(") == 0) {
+    const char* p = s.begin + 4;
+    std::uint32_t v = 0U;
+    for (std::uint32_t i = 0U; i < 3U; ++i) {
+      fix_type c;
+      if (i) {
+        skip_separator(p, s.end);
+      }
+      else {
+        skip_space(p, s.end);
+      }
+      if (!number(p, s.end, c)) {
+        return false;
+      }
+      if ((p < s.end) && (*p == '%')) {
+        // 100% is 255
+        ++p;
+        c = fix_mul(c, 167117);
+      }
+      c = c < 0 ? 0 : (c > 255 * FIX_ONE ? 255 * FIX_ONE : c);
+      v = (v << 8U) | static_cast<std::uint32_t>((c + FIX_ONE / 2) >> 16U);
+    }
+    skip_space(p, s.end);
+    if ((p + 1 != s.end) || (*p != ')')) {
+      return false;
+    }
+    color = 0xFF000000U | v;
+    return true;
+  }
+  // binary search of the keyword
+  std::uint32_t lo = 0U, hi = sizeof(KEYWORD) / sizeof(KEYWORD[0]);
+  while (lo < hi) {
+    const std::uint32_t mid = (lo + hi) / 2U;
+    const std::int32_t  c   = compare(s, KEYWORD[mid].name);
+    if (c == 0) {
+      color = 0xFF000000U | KEYWORD[mid].color;
+      return true;
+    }
+    if (c < 0) {
+      hi = mid;
+    }
+    else {
+      lo = mid + 1U;
+    }
+  }
+  return false;
+}
+
+
+/**
+ * Parse a list of transformations and apply it to a matrix
+ * \param s Value: matrix(), translate(), scale(), rotate(), skewX() and skewY()
+ * \param m Matrix, not changed if the value is not valid
+ * \return True if the value is valid
+ */
+inline bool transform(slice_type s, matrix_type& m)
+{
+  matrix_type t = m;
+  const char* p = s.begin;
+  for (;;) {
+    skip_separator(p, s.end);
+    if (p >= s.end) {
+      m = t;
+      return true;
+    }
+    slice_type name = { p, p };
+    while ((p < s.end) && (*p != '(') && !is_space(*p)) {
+      ++p;
+    }
+    name.end = p;
+    skip_space(p, s.end);
+    if ((p >= s.end) || (*p != '(')) {
+      return false;
+    }
+    ++p;
+    fix_type v[6];
+    const std::uint32_t n = numbers(p, s.end, v, 6U);
+    skip_space(p, s.end);
+    if ((p >= s.end) || (*p != ')')) {
+      return false;
+    }
+    ++p;
+    if (equal(name, "matrix") && (n == 6U)) {
+      matrix_multiply(t, v[0], v[1], v[2], v[3], 16, v[4], v[5]);
+    }
+    else if (equal(name, "translate") && ((n == 1U) || (n == 2U))) {
+      matrix_translate(t, v[0], n == 2U ? v[1] : 0);
+    }
+    else if (equal(name, "scale") && ((n == 1U) || (n == 2U))) {
+      matrix_scale(t, v[0], n == 2U ? v[1] : v[0]);
+    }
+    else if (equal(name, "rotate") && ((n == 1U) || (n == 3U))) {
+      // rotation around a point
+      if (n == 3U) {
+        matrix_translate(t, v[1], v[2]);
+      }
+      matrix_rotate(t, angle(v[0]));
+      if (n == 3U) {
+        matrix_translate(t, -v[1], -v[2]);
+      }
+    }
+    else if ((equal(name, "skewX") || equal(name, "skewY")) && (n == 1U)) {
+      matrix_skew(t, angle(v[0]), name.end[-1] == 'Y');
+    }
+    else {
+      return false;
+    }
+  }
+}
+
+
+/**
+ * Parse path data and trace it
+ * \param s Path data
+ * \param t Tracer
+ * \return True if the path is valid, an invalid path is traced up to the error
+ */
+inline bool path(slice_type s, tracer& t)
+{
+  const char* p = s.begin;
+  fix_type x = 0, y = 0;          // actual point
+  fix_type sx = 0, sy = 0;        // start of the subpath
+  fix_type cx = 0, cy = 0;        // last control point
+  char     cmd = 0, last = 0;
+  for (;;) {
+    skip_separator(p, s.end);
+    if (p >= s.end) {
+      return true;
+    }
+    if (((*p >= 'A') && (*p <= 'Z')) || ((*p >= 'a') && (*p <= 'z'))) {
+      cmd = *p++;
+    }
+    else if (cmd == 'M') {
+      // more coordinates behind a move are lines
+      cmd = 'L';
+    }
+    else if (cmd == 'm') {
+      cmd = 'l';
+    }
+    else if ((cmd == 0) || (cmd == 'Z') || (cmd == 'z')) {
+      return false;
+    }
+    if ((last == 0) && (cmd != 'M') && (cmd != 'm')) {
+      // a path begins with a move
+      return false;
+    }
+    const bool rel = cmd >= 'a';
+    const char c   = rel ? static_cast<char>(cmd - ('a' - 'A')) : cmd;
+    fix_type v[7];
+    if (c == 'Z') {
+      t.close();
+      x = sx;
+      y = sy;
+    }
+    else if (c == 'A') {
+      // the flags are single digits which need no separator
+      bool ok = numbers(p, s.end, v, 3U) == 3U;
+      for (std::uint32_t i = 3U; ok && (i < 5U); ++i) {
+        skip_separator(p, s.end);
+        ok   = (p < s.end) && ((*p == '0') || (*p == '1'));
+        v[i] = ok ? *p++ - '0' : 0;
+      }
+      skip_separator(p, s.end);
+      if (!ok || (numbers(p, s.end, v + 5, 2U) != 2U)) {
+        return false;
+      }
+      const fix_type ex = rel ? fix_add(x, v[5]) : v[5];
+      const fix_type ey = rel ? fix_add(y, v[6]) : v[6];
+      t.arc_to(x, y, v[0], v[1], angle(v[2]), v[3] != 0, v[4] != 0, ex, ey);
+      x = ex;
+      y = ey;
+    }
+    else {
+      const std::uint32_t n = (c == 'M') || (c == 'L') || (c == 'T') ? 2U : ((c == 'H') || (c == 'V') ? 1U :
+                              ((c == 'C') ? 6U : ((c == 'S') || (c == 'Q') ? 4U : 0U)));
+      if ((n == 0U) || (numbers(p, s.end, v, n) != n)) {
+        return false;
+      }
+      if (rel) {
+        // relative to the actual point
+        for (std::uint32_t i = 0U; i < n; ++i) {
+          v[i] = fix_add(v[i], (c == 'V') || (i & 1U) ? y : x);
+        }
+      }
+      // the reflection of the last control point, if the last command was a curve of the same kind
+      const bool cubic = (last == 'C') || (last == 'S');
+      const bool quad  = (last == 'Q') || (last == 'T');
+      const fix_type rx = sat(2 * static_cast<std::int64_t>(x) - cx);
+      const fix_type ry = sat(2 * static_cast<std::int64_t>(y) - cy);
+      switch (c) {
+        case 'M' :
+          t.move_to(v[0], v[1]);
+          sx = x = v[0];
+          sy = y = v[1];
+          break;
+        case 'L' :
+          t.line_to(v[0], v[1]);
+          x = v[0];
+          y = v[1];
+          break;
+        case 'H' :
+          t.line_to(v[0], y);
+          x = v[0];
+          break;
+        case 'V' :
+          t.line_to(x, v[0]);
+          y = v[0];
+          break;
+        case 'C' :
+          t.cubic_to(v[0], v[1], v[2], v[3], v[4], v[5]);
+          cx = v[2];
+          cy = v[3];
+          x  = v[4];
+          y  = v[5];
+          break;
+        case 'S' :
+          t.cubic_to(cubic ? rx : x, cubic ? ry : y, v[0], v[1], v[2], v[3]);
+          cx = v[0];
+          cy = v[1];
+          x  = v[2];
+          y  = v[3];
+          break;
+        case 'Q' :
+          t.quad_to(v[0], v[1], v[2], v[3]);
+          cx = v[0];
+          cy = v[1];
+          x  = v[2];
+          y  = v[3];
+          break;
+        default :   // T
+          cx = quad ? rx : x;
+          cy = quad ? ry : y;
+          t.quad_to(cx, cy, v[0], v[1]);
+          x = v[0];
+          y = v[1];
+          break;
+      }
+    }
+    last = c;
+  }
+}
+
+
+/**
+ * Parse a list of points and trace it as polyline
+ * \param s List of points
+ * \param t Tracer
+ * \param close True to close the polyline to a polygon
+ * \return True if the list is valid, an invalid list is traced up to the error
+ */
+inline bool points(slice_type s, tracer& t, bool close)
+{
+  const char* p = s.begin;
+  fix_type v[2];
+  for (std::uint32_t n = 0U; ; n = 1U) {
+    skip_separator(p, s.end);
+    if (p >= s.end) {
+      break;
+    }
+    if (numbers(p, s.end, v, 2U) != 2U) {
+      return false;
+    }
+    if (n) {
+      t.line_to(v[0], v[1]);
+    }
+    else {
+      t.move_to(v[0], v[1]);
+    }
+  }
+  if (close) {
+    t.close();
+  }
+  return true;
+}
+
+
 } // namespace detail
 
 

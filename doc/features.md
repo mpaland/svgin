@@ -79,7 +79,7 @@ Legend
 |---|:---:|---|
 | `#rgb`, `#rrggbb` | ✔ | |
 | `rgb(r, g, b)` | ✔ | Integers and percentages |
-| Color keywords | ✔ | The 17 keywords of SVG Tiny 1.2 |
+| Color keywords | ✔ | The 16 keywords of SVG Tiny 1.2, any case |
 | Extended color keywords | ＋ | All 147 SVG 1.1 names |
 | `currentColor`, `none`, `inherit` | ✔ | |
 | System colors | ○ | Drawn as if the property was not specified |
@@ -146,5 +146,5 @@ Every switch removes the according code from the build.
 | `SVG_DISABLE_SUPPORT_ARC` | Elliptical arc path command, it is drawn as a line |
 | `SVG_DISABLE_SUPPORT_ANTIALIASING` | Anti aliasing, pixels are opaque |
 | `SVG_DISABLE_SUPPORT_STYLE_ATTR` | `style` attribute |
-| `SVG_DISABLE_SUPPORT_COLOR_NAMES` | Extended color keywords, the 17 basic keywords stay |
+| `SVG_DISABLE_SUPPORT_COLOR_NAMES` | Extended color keywords, the 16 basic keywords stay |
 | `SVG_DISABLE_SUPPORT_USE` | `use` element |
