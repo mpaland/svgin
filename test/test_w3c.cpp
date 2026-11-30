@@ -113,8 +113,8 @@ double value_of(const slice_type& s, double other)
 {
   const char* p = s.begin;
   fix_type v;
-  skip_space(p, s.end);
-  return number(p, s.end, v) ? v / 65536.0 : other;
+  parse::space(p, s.end);
+  return parse::number(p, s.end, v) ? v / 65536.0 : other;
 }
 
 
@@ -124,7 +124,7 @@ void mark(std::vector<std::uint8_t>& mask, const matrix_type& m, double x0, doub
   double l = 1e9, t = 1e9, r = -1e9, b = -1e9;
   for (int i = 0; i < 4; ++i) {
     const double x = (i & 1) ? x1 : x0, y = (i & 2) ? y1 : y0;
-    const point_type p = matrix_map(m, static_cast<fix_type>(std::lround(std::max(-32000.0, std::min(32000.0, x)) * 65536.0)),
+    const point_type p = matrix::map(m, static_cast<fix_type>(std::lround(std::max(-32000.0, std::min(32000.0, x)) * 65536.0)),
                                        static_cast<fix_type>(std::lround(std::max(-32000.0, std::min(32000.0, y)) * 65536.0)));
     l = std::min(l, p.x / 64.0); r = std::max(r, p.x / 64.0);
     t = std::min(t, p.y / 64.0); b = std::max(b, p.y / 64.0);
@@ -147,7 +147,7 @@ std::vector<std::uint8_t> text_mask(const std::string& doc)
   xml x(work);
   x.set(doc.data(), doc.data() + doc.size());
   std::vector<text_state> stack(1U);
-  matrix_identity(stack[0].matrix);
+  matrix::identity(stack[0].matrix);
   stack[0].size   = 10.0;
   stack[0].anchor = 0;
   slice_type name, attr, value;
@@ -171,7 +171,7 @@ std::vector<std::uint8_t> text_mask(const std::string& doc)
       const std::string a(attr.begin, attr.end);
       const std::string v(trim(value).begin, trim(value).end);
       if (a == "transform") {
-        (void)transform(value, st.matrix);
+        (void)parse::transform(value, st.matrix);
       }
       else if (a == "font-size") {
         st.size = value_of(value, st.size);
@@ -196,7 +196,7 @@ std::vector<std::uint8_t> text_mask(const std::string& doc)
       else if (a == "viewBox") {
         const char* p = value.begin;
         fix_type b[4];
-        if (numbers(p, value.end, b, 4U) == 4U) {
+        if (parse::numbers(p, value.end, b, 4U) == 4U) {
           for (int i = 0; i < 4; ++i) {
             box[i] = b[i] / 65536.0;
           }
@@ -209,9 +209,9 @@ std::vector<std::uint8_t> text_mask(const std::string& doc)
       root = false;
       if (has_box) {
         const double s = std::min(WIDTH / box[2], HEIGHT / box[3]);
-        matrix_translate(st.matrix, static_cast<fix_type>(std::lround((WIDTH - box[2] * s) / 2.0 * 65536.0)), static_cast<fix_type>(std::lround((HEIGHT - box[3] * s) / 2.0 * 65536.0)));
-        matrix_scale(st.matrix, static_cast<fix_type>(std::lround(s * 65536.0)), static_cast<fix_type>(std::lround(s * 65536.0)));
-        matrix_translate(st.matrix, static_cast<fix_type>(std::lround(-box[0] * 65536.0)), static_cast<fix_type>(std::lround(-box[1] * 65536.0)));
+        matrix::translate(st.matrix, static_cast<fix_type>(std::lround((WIDTH - box[2] * s) / 2.0 * 65536.0)), static_cast<fix_type>(std::lround((HEIGHT - box[3] * s) / 2.0 * 65536.0)));
+        matrix::scale(st.matrix, static_cast<fix_type>(std::lround(s * 65536.0)), static_cast<fix_type>(std::lround(s * 65536.0)));
+        matrix::translate(st.matrix, static_cast<fix_type>(std::lround(-box[0] * 65536.0)), static_cast<fix_type>(std::lround(-box[1] * 65536.0)));
       }
     }
     const bool empty = x.empty();

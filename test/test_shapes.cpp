@@ -74,7 +74,7 @@ void fill(test::canvas& cv, const matrix_type& m, const geometry_type& geometry,
 void fill(test::canvas& cv, const geometry_type& geometry)
 {
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   fill(cv, m, geometry);
 }
 
@@ -299,9 +299,9 @@ TEST_CASE("ellipse", "[shapes]")
   // rotated by 30 degree around its center
   test::canvas rot(128, 128);
   matrix_type m;
-  matrix_identity(m);
-  matrix_translate(m, fx(64), fx(64));
-  matrix_rotate(m, angle(fx(30)));
+  matrix::identity(m);
+  matrix::translate(m, fx(64), fx(64));
+  matrix::rotate(m, angle(fx(30)));
   fill(rot, m, [](tracer& t) { t.ellipse(0, 0, fx(50), fx(20)); });
   CHECK(std::fabs(covered(rot) - PI * 50 * 20) < 30.0);
   check_shape(rot, [](double x, double y) {
@@ -426,8 +426,8 @@ TEST_CASE("elliptical arc", "[shapes]")
       const ref_arc ref(40, 60, c[0], c[1], c[2] * PI / 180.0, large, sweep, c[3], c[4]);
       test::canvas cv(640, 640);
       matrix_type m;
-      matrix_identity(m);
-      matrix_translate(m, fx(280), fx(260));
+      matrix::identity(m);
+      matrix::translate(m, fx(280), fx(260));
       fill(cv, m, [c, large, sweep](tracer& t) {
         t.move_to(fx(40), fx(60));
         t.arc_to(fx(40), fx(60), fx(c[0]), fx(c[1]), angle(fx(c[2])), large, sweep, fx(c[3]), fx(c[4]));
@@ -489,25 +489,25 @@ TEST_CASE("transformed shapes", "[shapes]")
 
   test::canvas plain(128, 128), scaled(128, 128), rotated(128, 128), mirrored(128, 128), skewed(128, 128);
   matrix_type m;
-  matrix_identity(m);
-  matrix_translate(m, fx(64), fx(64));
+  matrix::identity(m);
+  matrix::translate(m, fx(64), fx(64));
   fill(plain, m, shape, 1U << 20U, true);
   // the circle is a hole with the even-odd rule
   CHECK(std::fabs(covered(plain) - (base - PI * 16.0)) < 6.0);
 
   matrix_type s = m;
-  matrix_scale(s, fx(3), fx(2));
+  matrix::scale(s, fx(3), fx(2));
   fill(scaled, s, shape, 1U << 20U, true);
   CHECK(std::fabs(covered(scaled) - 6.0 * (base - PI * 16.0)) < 20.0);
 
   matrix_type r = m;
-  matrix_rotate(r, angle(fx(33)));
+  matrix::rotate(r, angle(fx(33)));
   fill(rotated, r, shape, 1U << 20U, true);
   CHECK(std::fabs(covered(rotated) - (base - PI * 16.0)) < 6.0);
 
   // mirrored: the same pixels as the plain shape, which is symmetric
   matrix_type f = m;
-  matrix_scale(f, fx(-1), fx(1));
+  matrix::scale(f, fx(-1), fx(1));
   fill(mirrored, f, shape, 1U << 20U, true);
   CHECK(std::fabs(covered(mirrored) - covered(plain)) < 1.0);
   for (int y = 50; y < 78; ++y) {
@@ -518,7 +518,7 @@ TEST_CASE("transformed shapes", "[shapes]")
 
   // a skew keeps the area
   matrix_type k = m;
-  matrix_skew(k, angle(fx(40)), false);
+  matrix::skew(k, angle(fx(40)), false);
   fill(skewed, k, shape, 1U << 20U, true);
   CHECK(std::fabs(covered(skewed) - (base - PI * 16.0)) < 6.0);
 }
@@ -529,7 +529,7 @@ TEST_CASE("curves outside of the clip", "[shapes]")
   // huge curves around the canvas, only their winding counts
   test::canvas cv(32, 32);
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   fill(cv, m, [](tracer& t) {
     t.move_to(fx(-2000), fx(16));
     t.cubic_to(fx(-2000), fx(-3000), fx(2000), fx(-3000), fx(2000), fx(16));
@@ -566,7 +566,7 @@ TEST_CASE("geometry with any memory size", "[shapes]")
     t.quad_to(fx(50), fx(95), fx(10), fx(80));
   };
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   test::canvas reference(96, 96);
   fill(reference, m, shape, 1U << 20U, true);
   static const std::size_t sizes[] = { 8192U, 2048U, 1024U, 500U, 196U };

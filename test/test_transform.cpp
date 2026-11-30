@@ -72,12 +72,12 @@ struct ref_matrix
 TEST_CASE("identity", "[matrix]")
 {
   matrix_type m;
-  matrix_identity(m);
-  const point_type p = matrix_map(m, fx(1.5), fx(-2.25));
+  matrix::identity(m);
+  const point_type p = matrix::map(m, fx(1.5), fx(-2.25));
   CHECK(p.x == 96);
   CHECK(p.y == -144);
-  CHECK(matrix_det(m) > 0);
-  const point_type z = matrix_map(m, 0, 0);
+  CHECK(matrix::det(m) > 0);
+  const point_type z = matrix::map(m, 0, 0);
   CHECK(z.x == 0);
   CHECK(z.y == 0);
 }
@@ -87,36 +87,36 @@ TEST_CASE("basic transformations", "[matrix]")
 {
   matrix_type m;
 
-  matrix_identity(m);
-  matrix_translate(m, fx(10), fx(-5));
-  point_type p = matrix_map(m, fx(1), fx(1));
+  matrix::identity(m);
+  matrix::translate(m, fx(10), fx(-5));
+  point_type p = matrix::map(m, fx(1), fx(1));
   CHECK(px(p.x) == 11.0);
   CHECK(px(p.y) == -4.0);
 
-  matrix_identity(m);
-  matrix_scale(m, fx(2), fx(0.5));
-  p = matrix_map(m, fx(3), fx(8));
+  matrix::identity(m);
+  matrix::scale(m, fx(2), fx(0.5));
+  p = matrix::map(m, fx(3), fx(8));
   CHECK(px(p.x) == 6.0);
   CHECK(px(p.y) == 4.0);
 
   // 90 degree: x axis to y axis
-  matrix_identity(m);
-  matrix_rotate(m, angle(fx(90)));
-  p = matrix_map(m, fx(100), 0);
+  matrix::identity(m);
+  matrix::rotate(m, angle(fx(90)));
+  p = matrix::map(m, fx(100), 0);
   CHECK(std::fabs(px(p.x)) <= 1.0 / 64.0);
   CHECK(std::fabs(px(p.y) - 100.0) <= 1.0 / 64.0);
 
   // skewX(45): x' = x + y
-  matrix_identity(m);
-  matrix_skew(m, angle(fx(45)), false);
-  p = matrix_map(m, fx(10), fx(20));
+  matrix::identity(m);
+  matrix::skew(m, angle(fx(45)), false);
+  p = matrix::map(m, fx(10), fx(20));
   CHECK(std::fabs(px(p.x) - 30.0) <= 1.0 / 64.0);
   CHECK(px(p.y) == 20.0);
 
   // skewY(45): y' = y + x
-  matrix_identity(m);
-  matrix_skew(m, angle(fx(45)), true);
-  p = matrix_map(m, fx(10), fx(20));
+  matrix::identity(m);
+  matrix::skew(m, angle(fx(45)), true);
+  p = matrix::map(m, fx(10), fx(20));
   CHECK(px(p.x) == 10.0);
   CHECK(std::fabs(px(p.y) - 30.0) <= 1.0 / 64.0);
 }
@@ -126,25 +126,25 @@ TEST_CASE("order of transformations", "[matrix]")
 {
   // the last transformation is applied first to the point
   matrix_type m;
-  matrix_identity(m);
-  matrix_translate(m, fx(10), 0);
-  matrix_scale(m, fx(2), fx(2));
-  point_type p = matrix_map(m, fx(1), 0);
+  matrix::identity(m);
+  matrix::translate(m, fx(10), 0);
+  matrix::scale(m, fx(2), fx(2));
+  point_type p = matrix::map(m, fx(1), 0);
   CHECK(px(p.x) == 12.0);
 
-  matrix_identity(m);
-  matrix_scale(m, fx(2), fx(2));
-  matrix_translate(m, fx(10), 0);
-  p = matrix_map(m, fx(1), 0);
+  matrix::identity(m);
+  matrix::scale(m, fx(2), fx(2));
+  matrix::translate(m, fx(10), 0);
+  p = matrix::map(m, fx(1), 0);
   CHECK(px(p.x) == 22.0);
 
   // matrix(a b c d e f)
-  matrix_identity(m);
-  matrix_multiply(m, fx(1), fx(2), fx(3), fx(4), 16, fx(5), fx(6));
-  p = matrix_map(m, fx(1), fx(1));
+  matrix::identity(m);
+  matrix::multiply(m, fx(1), fx(2), fx(3), fx(4), 16, fx(5), fx(6));
+  p = matrix::map(m, fx(1), fx(1));
   CHECK(px(p.x) == 9.0);
   CHECK(px(p.y) == 12.0);
-  CHECK(matrix_det(m) < 0);
+  CHECK(matrix::det(m) < 0);
 }
 
 
@@ -152,31 +152,31 @@ TEST_CASE("precision of small and big scales", "[matrix]")
 {
   // a plain 16.16 matrix loses 0.15 pixel here
   matrix_type m;
-  matrix_identity(m);
-  matrix_scale(m, fx(0.01), fx(0.01));
-  matrix_scale(m, fx(100), fx(100));
-  point_type p = matrix_map(m, fx(300), fx(300));
+  matrix::identity(m);
+  matrix::scale(m, fx(0.01), fx(0.01));
+  matrix::scale(m, fx(100), fx(100));
+  point_type p = matrix::map(m, fx(300), fx(300));
   // 0.01 is not exact in 16.16, the product is 0.99945
   CHECK(std::fabs(px(p.x) - 300.0 * (655.0 / 65536.0) * 100.0) <= 1.0 / 64.0);
 
   // 30 times half and double
-  matrix_identity(m);
+  matrix::identity(m);
   for (int i = 0; i < 30; ++i) {
-    matrix_scale(m, fx(0.5), fx(0.5));
+    matrix::scale(m, fx(0.5), fx(0.5));
   }
   for (int i = 0; i < 30; ++i) {
-    matrix_scale(m, fx(2), fx(2));
+    matrix::scale(m, fx(2), fx(2));
   }
-  p = matrix_map(m, fx(1234.5), fx(-4321.25));
+  p = matrix::map(m, fx(1234.5), fx(-4321.25));
   CHECK(px(p.x) == 1234.5);
   CHECK(px(p.y) == -4321.25);
 
   // a full turn in 1 degree steps
-  matrix_identity(m);
+  matrix::identity(m);
   for (int i = 0; i < 360; ++i) {
-    matrix_rotate(m, angle(fx(1)));
+    matrix::rotate(m, angle(fx(1)));
   }
-  p = matrix_map(m, fx(1000), fx(500));
+  p = matrix::map(m, fx(1000), fx(500));
   CHECK(std::fabs(px(p.x) - 1000.0) <= 0.05);
   CHECK(std::fabs(px(p.y) - 500.0) <= 0.05);
 }
@@ -188,25 +188,25 @@ TEST_CASE("random transformation lists", "[matrix]")
   for (int n = 0; n < 2000; ++n) {
     matrix_type m;
     ref_matrix  r;
-    matrix_identity(m);
+    matrix::identity(m);
     const int count = rnd.range(1, 6);
     for (int i = 0; i < count; ++i) {
       switch (rnd.range(0, 3)) {
         case 0 : {
           const fix_type x = rnd.range(-200 * 65536, 200 * 65536), y = rnd.range(-200 * 65536, 200 * 65536);
-          matrix_translate(m, x, y);
+          matrix::translate(m, x, y);
           r.multiply(1, 0, 0, 1, x / 65536.0, y / 65536.0);
           break;
         }
         case 1 : {
           const fix_type x = rnd.range(65536 / 8, 4 * 65536), y = rnd.range(65536 / 8, 4 * 65536);
-          matrix_scale(m, x, y);
+          matrix::scale(m, x, y);
           r.multiply(x / 65536.0, 0, 0, y / 65536.0, 0, 0);
           break;
         }
         case 2 : {
           const fix_type a = rnd.range(-360 * 65536, 360 * 65536);
-          matrix_rotate(m, angle(a));
+          matrix::rotate(m, angle(a));
           const double rad = a / 65536.0 * 3.14159265358979323846 / 180.0;
           r.multiply(std::cos(rad), std::sin(rad), -std::sin(rad), std::cos(rad), 0, 0);
           break;
@@ -214,14 +214,14 @@ TEST_CASE("random transformation lists", "[matrix]")
         default : {
           const fix_type v[6] = { rnd.range(-2 * 65536, 2 * 65536), rnd.range(-2 * 65536, 2 * 65536), rnd.range(-2 * 65536, 2 * 65536),
                                   rnd.range(-2 * 65536, 2 * 65536), rnd.range(-50 * 65536, 50 * 65536), rnd.range(-50 * 65536, 50 * 65536) };
-          matrix_multiply(m, v[0], v[1], v[2], v[3], 16, v[4], v[5]);
+          matrix::multiply(m, v[0], v[1], v[2], v[3], 16, v[4], v[5]);
           r.multiply(v[0] / 65536.0, v[1] / 65536.0, v[2] / 65536.0, v[3] / 65536.0, v[4] / 65536.0, v[5] / 65536.0);
           break;
         }
       }
     }
     const fix_type x = rnd.range(-500 * 65536, 500 * 65536), y = rnd.range(-500 * 65536, 500 * 65536);
-    const point_type p = matrix_map(m, x, y);
+    const point_type p = matrix::map(m, x, y);
     const double ex = r.a * (x / 65536.0) + r.c * (y / 65536.0) + r.e;
     const double ey = r.b * (x / 65536.0) + r.d * (y / 65536.0) + r.f;
     if ((std::fabs(ex) < 1.0e6) && (std::fabs(ey) < 1.0e6)) {
@@ -232,7 +232,7 @@ TEST_CASE("random transformation lists", "[matrix]")
     }
     const double det = r.a * r.d - r.b * r.c;
     if (std::fabs(det) > 1e-6) {
-      CHECK((matrix_det(m) > 0) == (det > 0));
+      CHECK((matrix::det(m) > 0) == (det > 0));
     }
   }
 }
@@ -243,73 +243,73 @@ TEST_CASE("extreme values", "[matrix]")
   matrix_type m;
 
   // singular
-  matrix_identity(m);
-  matrix_scale(m, 0, fx(1));
-  CHECK(matrix_det(m) == 0);
-  point_type p = matrix_map(m, fx(100), fx(100));
+  matrix::identity(m);
+  matrix::scale(m, 0, fx(1));
+  CHECK(matrix::det(m) == 0);
+  point_type p = matrix::map(m, fx(100), fx(100));
   CHECK(p.x == 0);
   CHECK(px(p.y) == 100.0);
 
-  matrix_identity(m);
-  matrix_scale(m, 0, 0);
-  CHECK(matrix_det(m) == 0);
-  p = matrix_map(m, FIX_MAX, -FIX_MAX);
+  matrix::identity(m);
+  matrix::scale(m, 0, 0);
+  CHECK(matrix::det(m) == 0);
+  p = matrix::map(m, FIX_MAX, -FIX_MAX);
   CHECK(p.x == 0);
   CHECK(p.y == 0);
   // still usable
-  matrix_scale(m, fx(2), fx(2));
-  matrix_translate(m, fx(1), fx(1));
-  CHECK(matrix_det(m) == 0);
+  matrix::scale(m, fx(2), fx(2));
+  matrix::translate(m, fx(1), fx(1));
+  CHECK(matrix::det(m) == 0);
 
   // huge scales saturate
-  matrix_identity(m);
+  matrix::identity(m);
   for (int i = 0; i < 10; ++i) {
-    matrix_scale(m, FIX_MAX, FIX_MAX);
-    p = matrix_map(m, FIX_MAX, -FIX_MAX);
+    matrix::scale(m, FIX_MAX, FIX_MAX);
+    p = matrix::map(m, FIX_MAX, -FIX_MAX);
     CHECK(p.x == DEVICE_MAX);
     CHECK(p.y == -DEVICE_MAX);
     CHECK(m.shift >= 0);
     CHECK(m.shift <= 52);
   }
-  matrix_translate(m, FIX_MAX, FIX_MAX);
-  matrix_translate(m, FIX_MAX, FIX_MAX);
+  matrix::translate(m, FIX_MAX, FIX_MAX);
+  matrix::translate(m, FIX_MAX, FIX_MAX);
   CHECK(m.e == FIX_MAX);
   CHECK(m.f == FIX_MAX);
 
   // tiny scales vanish
-  matrix_identity(m);
+  matrix::identity(m);
   for (int i = 0; i < 10; ++i) {
-    matrix_scale(m, 1, 1);
+    matrix::scale(m, 1, 1);
     CHECK(m.shift >= 0);
     CHECK(m.shift <= 52);
   }
-  p = matrix_map(m, FIX_MAX, FIX_MAX);
+  p = matrix::map(m, FIX_MAX, FIX_MAX);
   CHECK(p.x == 0);
   CHECK(p.y == 0);
 
   // the tangent of 90 degree
-  matrix_identity(m);
-  matrix_skew(m, 0x40000000U, false);
-  p = matrix_map(m, 0, fx(1));
+  matrix::identity(m);
+  matrix::skew(m, 0x40000000U, false);
+  p = matrix::map(m, 0, fx(1));
   CHECK(abs32(p.x) > 64 * 1000);
 
   // all coordinates stay in the device range
   test::random rnd(12U);
   for (int n = 0; n < 2000; ++n) {
-    matrix_identity(m);
+    matrix::identity(m);
     for (int i = rnd.range(1, 8); i; --i) {
       // a list is initialized in a defined order
       const std::int32_t v[7] = { static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2,
                                   static_cast<std::int32_t>(rnd.next()) / 2, rnd.range(0, 30), static_cast<std::int32_t>(rnd.next()) / 2,
                                   static_cast<std::int32_t>(rnd.next()) / 2 };
-      matrix_multiply(m, v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
+      matrix::multiply(m, v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
       CHECK(m.shift >= 0);
       CHECK(m.shift <= 52);
       CHECK(abs32(m.a) <= UNIT);
       CHECK(abs32(m.d) <= UNIT);
     }
     const fix_type q[2] = { static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2 };
-    p = matrix_map(m, q[0], q[1]);
+    p = matrix::map(m, q[0], q[1]);
     CHECK(abs32(p.x) <= DEVICE_MAX);
     CHECK(abs32(p.y) <= DEVICE_MAX);
   }

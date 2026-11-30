@@ -104,7 +104,7 @@ void stroke(test::canvas& cv, const matrix_type& m, const stroke_type& s, const 
 void stroke(test::canvas& cv, const stroke_type& s, const geometry_type& geometry)
 {
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   stroke(cv, m, s, geometry);
 }
 
@@ -490,9 +490,9 @@ TEST_CASE("transformed strokes", "[stroke]")
     t.line_to(fx(10), fx(0));
   };
   matrix_type m;
-  matrix_identity(m);
-  matrix_translate(m, fx(64), fx(64));
-  matrix_scale(m, fx(4), fx(1));
+  matrix::identity(m);
+  matrix::translate(m, fx(64), fx(64));
+  matrix::scale(m, fx(4), fx(1));
 
   // the vertical line is 4 times as wide as the horizontal line
   test::canvas scaled(128, 128);
@@ -525,10 +525,10 @@ TEST_CASE("transformed strokes", "[stroke]")
 
   // mirrored and rotated: the same area
   matrix_type r;
-  matrix_identity(r);
-  matrix_translate(r, fx(64), fx(64));
-  matrix_rotate(r, angle(fx(30)));
-  matrix_scale(r, fx(-1), fx(1));
+  matrix::identity(r);
+  matrix::translate(r, fx(64), fx(64));
+  matrix::rotate(r, angle(fx(30)));
+  matrix::scale(r, fx(-1), fx(1));
   test::canvas rotated(128, 128), plain(128, 128);
   const geometry_type shape = [](tracer& t) {
     t.move_to(fx(-30), fx(-20));
@@ -537,8 +537,8 @@ TEST_CASE("transformed strokes", "[stroke]")
     t.close();
   };
   matrix_type p;
-  matrix_identity(p);
-  matrix_translate(p, fx(64), fx(64));
+  matrix::identity(p);
+  matrix::translate(p, fx(64), fx(64));
   stroke(rotated, r, pen(6), shape);
   stroke(plain, p, pen(6), shape);
   CHECK(std::fabs(covered(rotated) - covered(plain)) < 3.0);
@@ -643,8 +643,8 @@ TEST_CASE("dashes of paths", "[stroke][dash]")
 
   // dashes under a scale: 4 times as long
   matrix_type m;
-  matrix_identity(m);
-  matrix_scale(m, fx(4), fx(4));
+  matrix::identity(m);
+  matrix::scale(m, fx(4), fx(4));
   test::canvas scaled(128, 32);
   stroke(scaled, m, dashed(pen(1), { 2, 2 }), [](tracer& t) {
     t.move_to(fx(2), fx(4));
@@ -663,7 +663,7 @@ TEST_CASE("dashes outside of the clip", "[stroke][dash]")
   // a very long line with very short dashes: only the visible part is dashed
   test::canvas cv(64, 16);
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   stroke(cv, m, dashed(pen(4), { 2, 2 }), [](tracer& t) {
     t.move_to(fx(-30000), fx(8));
     t.line_to(fx(30000), fx(8));
@@ -697,7 +697,7 @@ TEST_CASE("directions at the limits of the normal", "[stroke]")
 {
   // the components of a direction are scaled to 16 bit: down to -32768 for both of them
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   static const std::int32_t ends[] = { 1, 0, 2, 3, 0x7FFF, 0xFFFF, 0x10001 };
   for (std::size_t i = 0U; i < sizeof(ends) / sizeof(ends[0]); ++i) {
     const std::int32_t e = ends[i];
@@ -730,7 +730,7 @@ TEST_CASE("strokes with any memory size", "[stroke]")
   s = dashed(s, { 9, 4, 2, 4 }, 3);
 #endif
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   test::canvas reference(96, 96);
   stroke(reference, m, s, shape, 1U << 20U);
   static const std::size_t sizes[] = { 16384U, 4096U, 1024U, 500U, 196U };
@@ -748,7 +748,7 @@ TEST_CASE("extreme strokes", "[stroke]")
   // nothing of this may crash or paint outside of the canvas
   test::canvas cv(64, 64);
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   const geometry_type shape = [](tracer& t) {
     t.move_to(-FIX_MAX, -FIX_MAX);
     t.line_to(FIX_MAX, FIX_MAX);
@@ -775,9 +775,9 @@ TEST_CASE("extreme strokes", "[stroke]")
       stroke(cv, m, s, shape, 2048U);
     }
   }
-  matrix_scale(m, FIX_MAX, 1);
+  matrix::scale(m, FIX_MAX, 1);
   stroke(cv, m, pen(3, cap_round, join_round), shape, 2048U);
-  matrix_scale(m, 1, 1);
+  matrix::scale(m, 1, 1);
   stroke(cv, m, pen(3, cap_square, join_miter, 100), shape, 2048U);
   CHECK(cv.outside == 0U);
 }

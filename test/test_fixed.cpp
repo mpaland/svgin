@@ -100,13 +100,13 @@ TEST_CASE("bits, isqrt and muldiv", "[fixed]")
     CHECK((r + 1U) * (r + 1U) > v);
   }
 
-  CHECK(isqrt64(0U) == 0U);
-  CHECK(isqrt64(1000000ULL * 1000000ULL) == 1000000U);
-  CHECK(isqrt64(0xFFFFFFFFFFFFFFFFULL) == 0xFFFFFFFFU);
+  CHECK(math::isqrt64(0U) == 0U);
+  CHECK(math::isqrt64(1000000ULL * 1000000ULL) == 1000000U);
+  CHECK(math::isqrt64(0xFFFFFFFFFFFFFFFFULL) == 0xFFFFFFFFU);
   for (int i = 0; i < 10000; ++i) {
     const std::uint32_t w[3] = { rnd.next(), rnd.next(), rnd.next() % 40U };
     const std::uint64_t v = ((static_cast<std::uint64_t>(w[0]) << 32U) | w[1]) >> w[2];
-    const std::uint64_t r = isqrt64(v);
+    const std::uint64_t r = math::isqrt64(v);
     // one too low at most
     CHECK(r * r <= v);
     CHECK((r + 2U) * (r + 2U) > v);
@@ -137,7 +137,7 @@ TEST_CASE("sine and cosine", "[cordic]")
   for (int i = -1000; i <= 1000; ++i) {
     const double  degree = i * 0.37;
     std::int32_t  s, c;
-    sincos(angle(static_cast<fix_type>(std::lround(degree * 65536.0))), s, c);
+    math::sincos(angle(static_cast<fix_type>(std::lround(degree * 65536.0))), s, c);
     const double es = std::sin(degree * PI / 180.0);
     const double ec = std::cos(degree * PI / 180.0);
     // the angle has a resolution of 2^-16 degree, the CORDIC of 2^-28
@@ -146,16 +146,16 @@ TEST_CASE("sine and cosine", "[cordic]")
   }
 
   std::int32_t s, c;
-  sincos(0U, s, c);
+  math::sincos(0U, s, c);
   CHECK(std::abs(c - UNIT) <= 16);
   CHECK(std::abs(s) <= 16);
-  sincos(0x40000000U, s, c);
+  math::sincos(0x40000000U, s, c);
   CHECK(std::abs(s - UNIT) <= 16);
   CHECK(std::abs(c) <= 16);
-  sincos(0x80000000U, s, c);
+  math::sincos(0x80000000U, s, c);
   CHECK(std::abs(c + UNIT) <= 16);
   CHECK(std::abs(s) <= 16);
-  sincos(0xC0000000U, s, c);
+  math::sincos(0xC0000000U, s, c);
   CHECK(std::abs(s + UNIT) <= 16);
   CHECK(std::abs(c) <= 16);
 }
@@ -163,7 +163,7 @@ TEST_CASE("sine and cosine", "[cordic]")
 
 TEST_CASE("arcus tangent", "[cordic]")
 {
-  CHECK(polar(0, 0, nullptr) == 0U);
+  CHECK(math::polar(0, 0, nullptr) == 0U);
   for (int i = -500; i <= 500; ++i) {
     const double a = i * 0.0125;     // radiant, more than a turn
     for (int scale = 0; scale < 3; ++scale) {
@@ -176,7 +176,7 @@ TEST_CASE("arcus tangent", "[cordic]")
       }
       const double expected = std::atan2(static_cast<double>(y), static_cast<double>(x));
       std::int64_t length   = 0;
-      double       result   = polar(x, y, &length) * (2.0 * PI / 4294967296.0);
+      double       result   = math::polar(x, y, &length) * (2.0 * PI / 4294967296.0);
       CHECK(std::fabs(static_cast<double>(length) - std::sqrt(static_cast<double>(x) * static_cast<double>(x) + static_cast<double>(y) * static_cast<double>(y))) <= 1.0 + len * 2e-7);
       if (result > PI) {
         result -= 2.0 * PI;
@@ -195,12 +195,12 @@ TEST_CASE("arc steps", "[cordic]")
 {
   const std::uint64_t turn = 0x100000000ULL;
   // at least one chord per quarter
-  CHECK(arc_steps(turn, 1) == 4U);
-  CHECK(arc_steps(turn / 4U, 1) == 1U);
-  CHECK(arc_steps(1U, 64) == 1U);
+  CHECK(math::arc_steps(turn, 1) == 4U);
+  CHECK(math::arc_steps(turn / 4U, 1) == 1U);
+  CHECK(math::arc_steps(1U, 64) == 1U);
   // the sagitta of every chord is within the flatness
   for (int radius = 1; radius <= 2000; radius += 13) {
-    const std::uint32_t n     = arc_steps(turn, radius * 64);
+    const std::uint32_t n     = math::arc_steps(turn, radius * 64);
     const double        delta = 2.0 * PI / n;
     const double        error = radius * (1.0 - std::cos(delta / 2.0));
     if (n < 255U) {
@@ -209,6 +209,6 @@ TEST_CASE("arc steps", "[cordic]")
     CHECK(n >= 4U);
   }
   // huge values saturate
-  CHECK(arc_steps(turn * 3U, 0x7FFFFFFF) == 255U);
-  CHECK(arc_steps(turn, -5) >= 1U);
+  CHECK(math::arc_steps(turn * 3U, 0x7FFFFFFF) == 255U);
+  CHECK(math::arc_steps(turn, -5) >= 1U);
 }

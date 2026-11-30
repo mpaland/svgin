@@ -50,7 +50,7 @@ parsed num(const std::string& text)
   const char* p = text.data();
   fix_type v = 12345;
   parsed r;
-  r.ok    = number(p, text.data() + text.size(), v);
+  r.ok    = parse::number(p, text.data() + text.size(), v);
   r.value = v / 65536.0;
   r.used  = static_cast<std::size_t>(p - text.data());
   return r;
@@ -69,7 +69,7 @@ svg::color_type col(const std::string& text)
 {
   const slice_type s = { text.data(), text.data() + text.size() };
   svg::color_type c = 0x12345678U;
-  return color(s, c) ? c : 0U;
+  return parse::color(s, c) ? c : 0U;
 }
 
 } // namespace
@@ -193,7 +193,7 @@ TEST_CASE("lists of numbers", "[number]")
   fix_type v[6];
   const auto list = [&v](const std::string& text, std::uint32_t count, std::size_t& used) {
     const char* p = text.data();
-    const std::uint32_t n = numbers(p, text.data() + text.size(), v, count);
+    const std::uint32_t n = parse::numbers(p, text.data() + text.size(), v, count);
     used = static_cast<std::size_t>(p - text.data());
     return n;
   };
@@ -226,7 +226,7 @@ TEST_CASE("lengths", "[number]")
     const char* p = text.data();
     fix_type v = 0;
     percent = false;
-    return length(p, text.data() + text.size(), v, percent) ? v / 65536.0 : -1.0;
+    return parse::length(p, text.data() + text.size(), v, percent) ? v / 65536.0 : -1.0;
   };
   bool percent = false;
   CHECK(len("100", percent) == 100.0);

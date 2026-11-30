@@ -64,7 +64,7 @@ result fill(const geometry_type& geometry)
   raster  ras(paint, work);
   tracer  tr(ras);
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   work.set(0xFFFFFFFFU);
   paint.solid(0xFFFFFFFFU);
   const svg::rect_type all = { 0, 0, 128, 128 };
@@ -89,7 +89,7 @@ result fill_path(const std::string& d)
 {
   return fill([&d](tracer& t) {
     const slice_type s = { d.data(), d.data() + d.size() };
-    return path(s, t);
+    return parse::path(s, t);
   });
 }
 
@@ -99,7 +99,7 @@ result fill_points(const std::string& list, bool close = true)
 {
   return fill([&list, close](tracer& t) {
     const slice_type s = { list.data(), list.data() + list.size() };
-    return points(s, t, close);
+    return parse::points(s, t, close);
   });
 }
 
@@ -108,10 +108,10 @@ result fill_points(const std::string& list, bool close = true)
 bool trans(const std::string& text, double x, double y, double& ox, double& oy)
 {
   matrix_type m;
-  matrix_identity(m);
+  matrix::identity(m);
   const slice_type s = { text.data(), text.data() + text.size() };
-  const bool ok = transform(s, m);
-  const point_type p = matrix_map(m, fx(x), fx(y));
+  const bool ok = parse::transform(s, m);
+  const point_type p = matrix::map(m, fx(x), fx(y));
   ox = p.x / 64.0;
   oy = p.y / 64.0;
   return ok;

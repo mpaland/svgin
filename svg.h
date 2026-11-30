@@ -477,25 +477,6 @@ inline std::uint32_t isqrt(std::uint32_t value)
 
 
 /**
- * Integer square root of a 64 bit value
- * \param value Value
- * \return Square root, may be one too low
- */
-inline std::uint32_t isqrt64(std::uint64_t value)
-{
-  if (value <= 0xFFFFFFFFU) {
-    return isqrt(static_cast<std::uint32_t>(value));
-  }
-  // the root of the upper 32 bit is an estimation with 16 bit, every Newton step doubles the precision
-  const std::uint32_t shift = (bits(value) - 31U) & ~1U;
-  std::uint64_t root = static_cast<std::uint64_t>(isqrt(static_cast<std::uint32_t>(value >> shift))) << (shift / 2U);
-  root = (root + value / root) >> 1U;
-  root = (root + value / root) >> 1U;
-  return root > 0xFFFFFFFFU ? 0xFFFFFFFFU : static_cast<std::uint32_t>(root);
-}
-
-
-/**
  * floor(n * a / d) in 64 bit
  * \param n Factor
  * \param a Factor
@@ -529,112 +510,136 @@ inline std::uint32_t angle(fix_type degree)
 }
 
 
-/**
- * CORDIC rotation
- * \param x Vector, is rotated by the angle and scaled by the CORDIC gain 1.6468 (rotate) or to (length * gain, 0) (vector)
- * \param y Vector
- * \param z Angle to rotate in rotation mode, 0 in vectoring mode
- * \param vectoring False to rotate the vector by z, true to rotate the vector to the x axis
- * \return Remaining angle in rotation mode, angle of the vector in vectoring mode
- */
-inline std::int32_t cordic(std::int32_t& x, std::int32_t& y, std::int32_t z, bool vectoring)
+// the larger functions are members of a struct: other than functions which are marked as inline,
+// they are not inlined at every call, which keeps the code small
+struct math
 {
-  // atan(2^-i) as binary angle
-  static const std::int32_t ATAN[30] = {
-    0x20000000, 0x12E4051E, 0x09FB385B, 0x051111D4, 0x028B0D43, 0x0145D7E1, 0x00A2F61E, 0x00517C55,
-    0x0028BE53, 0x00145F2F, 0x000A2F98, 0x000517CC, 0x00028BE6, 0x000145F3, 0x0000A2FA, 0x0000517D,
-    0x000028BE, 0x0000145F, 0x00000A30, 0x00000518, 0x0000028C, 0x00000146, 0x000000A3, 0x00000051,
-    0x00000029, 0x00000014, 0x0000000A, 0x00000005, 0x00000003, 0x00000001
-  };
-  for (std::uint32_t i = 0U; i < 30U; ++i) {
-    const std::int32_t xs = x >> i;
-    const std::int32_t ys = y >> i;
-    if (vectoring ? (y < 0) : (z >= 0)) {
-      x -= ys;
-      y += xs;
-      z -= ATAN[i];
+  /**
+   * Integer square root of a 64 bit value
+   * \param value Value
+   * \return Square root, may be one too low
+   */
+  static std::uint32_t isqrt64(std::uint64_t value)
+  {
+    if (value <= 0xFFFFFFFFU) {
+      return isqrt(static_cast<std::uint32_t>(value));
     }
-    else {
-      x += ys;
-      y -= xs;
-      z += ATAN[i];
+    // the root of the upper 32 bit is an estimation with 16 bit, every Newton step doubles the precision
+    const std::uint32_t shift = (bits(value) - 31U) & ~1U;
+    std::uint64_t root = static_cast<std::uint64_t>(isqrt(static_cast<std::uint32_t>(value >> shift))) << (shift / 2U);
+    root = (root + value / root) >> 1U;
+    root = (root + value / root) >> 1U;
+    return root > 0xFFFFFFFFU ? 0xFFFFFFFFU : static_cast<std::uint32_t>(root);
+  }
+
+
+  /**
+   * CORDIC rotation
+   * \param x Vector, is rotated by the angle and scaled by the CORDIC gain 1.6468 (rotate) or to (length * gain, 0) (vector)
+   * \param y Vector
+   * \param z Angle to rotate in rotation mode, 0 in vectoring mode
+   * \param vectoring False to rotate the vector by z, true to rotate the vector to the x axis
+   * \return Remaining angle in rotation mode, angle of the vector in vectoring mode
+   */
+  static std::int32_t cordic(std::int32_t& x, std::int32_t& y, std::int32_t z, bool vectoring)
+  {
+    // atan(2^-i) as binary angle
+    static const std::int32_t ATAN[30] = {
+      0x20000000, 0x12E4051E, 0x09FB385B, 0x051111D4, 0x028B0D43, 0x0145D7E1, 0x00A2F61E, 0x00517C55,
+      0x0028BE53, 0x00145F2F, 0x000A2F98, 0x000517CC, 0x00028BE6, 0x000145F3, 0x0000A2FA, 0x0000517D,
+      0x000028BE, 0x0000145F, 0x00000A30, 0x00000518, 0x0000028C, 0x00000146, 0x000000A3, 0x00000051,
+      0x00000029, 0x00000014, 0x0000000A, 0x00000005, 0x00000003, 0x00000001
+    };
+    for (std::uint32_t i = 0U; i < 30U; ++i) {
+      const std::int32_t xs = x >> i;
+      const std::int32_t ys = y >> i;
+      if (vectoring ? (y < 0) : (z >= 0)) {
+        x -= ys;
+        y += xs;
+        z -= ATAN[i];
+      }
+      else {
+        x += ys;
+        y -= xs;
+        z += ATAN[i];
+      }
+    }
+    return z;
+  }
+
+
+  /**
+   * Sine and cosine
+   * \param a Binary angle
+   * \param s Sine in 2.30 format
+   * \param c Cosine in 2.30 format
+   */
+  static void sincos(std::uint32_t a, std::int32_t& s, std::int32_t& c)
+  {
+    // the CORDIC covers -90 to 90 degree, the other half is the negative vector
+    const bool flip = ((a + 0x40000000U) & 0x80000000U) != 0U;
+    c = 0x26DD3B6A;   // 1 / gain
+    s = 0;
+    (void)math::cordic(c, s, static_cast<std::int32_t>(flip ? a + 0x80000000U : a), false);
+    if (flip) {
+      c = -c;
+      s = -s;
     }
   }
-  return z;
-}
 
 
-/**
- * Sine and cosine
- * \param a Binary angle
- * \param s Sine in 2.30 format
- * \param c Cosine in 2.30 format
- */
-inline void sincos(std::uint32_t a, std::int32_t& s, std::int32_t& c)
-{
-  // the CORDIC covers -90 to 90 degree, the other half is the negative vector
-  const bool flip = ((a + 0x40000000U) & 0x80000000U) != 0U;
-  c = 0x26DD3B6A;   // 1 / gain
-  s = 0;
-  (void)cordic(c, s, static_cast<std::int32_t>(flip ? a + 0x80000000U : a), false);
-  if (flip) {
-    c = -c;
-    s = -s;
-  }
-}
-
-
-/**
- * Angle and length of a vector
- * \param x X component, any scale
- * \param y Y component, any scale
- * \param length Length of the vector in the scale of the components, nullptr if not needed
- * \return Binary angle, 0 for the null vector
- */
-inline std::uint32_t polar(std::int64_t x, std::int64_t y, std::int64_t* length)
-{
-  // scale the vector to 28 bit for the best resolution
-  const std::uint32_t n = bits(static_cast<std::uint64_t>((x < 0 ? -x : x) | (y < 0 ? -y : y)));
-  if (n == 0U) {
+  /**
+   * Angle and length of a vector
+   * \param x X component, any scale
+   * \param y Y component, any scale
+   * \param length Length of the vector in the scale of the components, nullptr if not needed
+   * \return Binary angle, 0 for the null vector
+   */
+  static std::uint32_t polar(std::int64_t x, std::int64_t y, std::int64_t* length)
+  {
+    // scale the vector to 28 bit for the best resolution
+    const std::uint32_t n = bits(static_cast<std::uint64_t>((x < 0 ? -x : x) | (y < 0 ? -y : y)));
+    if (n == 0U) {
+      if (length) {
+        *length = 0;
+      }
+      return 0U;
+    }
+    std::int32_t vx = static_cast<std::int32_t>(n > 28U ? x >> (n - 28U) : shl(x, 28U - n));
+    std::int32_t vy = static_cast<std::int32_t>(n > 28U ? y >> (n - 28U) : shl(y, 28U - n));
+    const bool flip = vx < 0;
+    if (flip) {
+      vx = -vx;
+      vy = -vy;
+    }
+    const std::uint32_t a = static_cast<std::uint32_t>(math::cordic(vx, vy, 0, true));
     if (length) {
-      *length = 0;
+      // the vector is rotated to the x axis and scaled by the CORDIC gain
+      const std::int64_t len = (static_cast<std::int64_t>(vx) * 0x26DD3B6A) >> 30U;
+      *length = n > 28U ? shl(len, n - 28U) : len >> (28U - n);
     }
-    return 0U;
+    return flip ? a + 0x80000000U : a;
   }
-  std::int32_t vx = static_cast<std::int32_t>(n > 28U ? x >> (n - 28U) : shl(x, 28U - n));
-  std::int32_t vy = static_cast<std::int32_t>(n > 28U ? y >> (n - 28U) : shl(y, 28U - n));
-  const bool flip = vx < 0;
-  if (flip) {
-    vx = -vx;
-    vy = -vy;
-  }
-  const std::uint32_t a = static_cast<std::uint32_t>(cordic(vx, vy, 0, true));
-  if (length) {
-    // the vector is rotated to the x axis and scaled by the CORDIC gain
-    const std::int64_t len = (static_cast<std::int64_t>(vx) * 0x26DD3B6A) >> 30U;
-    *length = n > 28U ? shl(len, n - 28U) : len >> (28U - n);
-  }
-  return flip ? a + 0x80000000U : a;
-}
 
 
-/**
- * Number of chords to draw an arc within the flatness
- * \param sweep Sweep of the arc as binary angle, may be more than one turn
- * \param radius Radius of the arc in 26.6 format
- * \return Number of chords, 1 to 255
- */
-inline std::uint32_t arc_steps(std::uint64_t sweep, std::int32_t radius)
-{
-  // the chord angle is sqrt(8 * flatness / radius), q is its reciprocal in 28.4 format, rounded up
-  const std::uint32_t q = isqrt((static_cast<std::uint32_t>(radius > 0x00FFFFFF ? 0x00FFFFFF : (radius < 0 ? 0 : radius)) << 5U) / SVG_CFG_FLATNESS) + 1U;
-  // sweep * q * 2 pi (25736 in 20.12 format)
-  std::uint64_t n = ((sweep >> 8U) * q * 25736U) >> 40U;
-  // at least one chord for 90 degree
-  const std::uint64_t quarters = (sweep + 0x3FFFFFFFU) >> 30U;
-  n = n < quarters ? quarters : n + 1U;
-  return n > 255U ? 255U : (n ? static_cast<std::uint32_t>(n) : 1U);
-}
+  /**
+   * Number of chords to draw an arc within the flatness
+   * \param sweep Sweep of the arc as binary angle, may be more than one turn
+   * \param radius Radius of the arc in 26.6 format
+   * \return Number of chords, 1 to 255
+   */
+  static std::uint32_t arc_steps(std::uint64_t sweep, std::int32_t radius)
+  {
+    // the chord angle is sqrt(8 * flatness / radius), q is its reciprocal in 28.4 format, rounded up
+    const std::uint32_t q = isqrt((static_cast<std::uint32_t>(radius > 0x00FFFFFF ? 0x00FFFFFF : (radius < 0 ? 0 : radius)) << 5U) / SVG_CFG_FLATNESS) + 1U;
+    // sweep * q * 2 pi (25736 in 20.12 format)
+    std::uint64_t n = ((sweep >> 8U) * q * 25736U) >> 40U;
+    // at least one chord for 90 degree
+    const std::uint64_t quarters = (sweep + 0x3FFFFFFFU) >> 30U;
+    n = n < quarters ? quarters : n + 1U;
+    return n > 255U ? 255U : (n ? static_cast<std::uint32_t>(n) : 1U);
+  }
+};
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1527,188 +1532,191 @@ inline std::int32_t device(std::int64_t value)
 }
 
 
-/**
- * Set the identity: one user unit is one pixel
- * \param m Matrix
- */
-inline void matrix_identity(matrix_type& m)
+struct matrix
 {
-  m.a = m.d = UNIT;
-  m.b = m.c = 0;
-  m.e = m.f = 0;
-  m.shift = 30;
-}
-
-
-/**
- * Transform a vector by the linear part
- * \param m Matrix
- * \param x X component in 16.16 format
- * \param y Y component in 16.16 format
- * \param ox X component in device space, 26.6 format, not limited
- * \param oy Y component in device space
- */
-inline void matrix_linear(const matrix_type& m, fix_type x, fix_type y, std::int64_t& ox, std::int64_t& oy)
-{
-  // 16.16 to 26.6 are 10 bits
-  const std::uint32_t s = static_cast<std::uint32_t>(m.shift) + 10U;
-  const std::int64_t  h = 1LL << (s - 1U);
-  ox = (static_cast<std::int64_t>(m.a) * x + static_cast<std::int64_t>(m.c) * y + h) >> s;
-  oy = (static_cast<std::int64_t>(m.b) * x + static_cast<std::int64_t>(m.d) * y + h) >> s;
-}
-
-
-/**
- * Transform a vector, the translation is not applied
- * \param m Matrix
- * \param x X component in 16.16 format
- * \param y Y component in 16.16 format
- * \return Vector in device space, 26.6 format
- */
-inline point_type matrix_vector(const matrix_type& m, fix_type x, fix_type y)
-{
-  std::int64_t ox, oy;
-  matrix_linear(m, x, y, ox, oy);
-  const point_type p = { device(ox), device(oy) };
-  return p;
-}
-
-
-/**
- * Transform a point
- * \param m Matrix
- * \param x X coordinate in 16.16 format
- * \param y Y coordinate in 16.16 format
- * \return Point in device space, 26.6 format
- */
-inline point_type matrix_map(const matrix_type& m, fix_type x, fix_type y)
-{
-  std::int64_t ox, oy;
-  matrix_linear(m, x, y, ox, oy);
-  const point_type p = { device(ox + m.e), device(oy + m.f) };
-  return p;
-}
-
-
-/**
- * Translate: m = m * translate(x, y)
- * \param m Matrix
- * \param x X translation in 16.16 format
- * \param y Y translation in 16.16 format
- */
-inline void matrix_translate(matrix_type& m, fix_type x, fix_type y)
-{
-  std::int64_t ox, oy;
-  matrix_linear(m, x, y, ox, oy);
-  m.e = sat(m.e + ox);
-  m.f = sat(m.f + oy);
-}
-
-
-/**
- * Get the determinant of the linear part
- * \param m Matrix
- * \return Determinant of the mantissas, 0 if the matrix is singular. The sign is negative if the matrix mirrors
- */
-inline std::int64_t matrix_det(const matrix_type& m)
-{
-  return static_cast<std::int64_t>(m.a) * m.d - static_cast<std::int64_t>(m.b) * m.c;
-}
-
-
-/**
- * Multiply a matrix with a transformation: m = m * t, t is applied first
- * \param m Matrix
- * \param a Linear part of t, the values are a * 2^-shift
- * \param b Linear part of t
- * \param c Linear part of t
- * \param d Linear part of t
- * \param shift Exponent of the linear part of t, 0 to 30
- * \param e Translation of t in user space, 16.16 format
- * \param f Translation of t in user space, 16.16 format
- */
-inline void matrix_multiply(matrix_type& m, std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d, std::int32_t shift,
-                            fix_type e, fix_type f)
-{
-  // the translation of t is a vector of the old user space
-  matrix_translate(m, e, f);
-
-  std::int64_t v[4] = { static_cast<std::int64_t>(m.a) * a + static_cast<std::int64_t>(m.c) * b,
-                        static_cast<std::int64_t>(m.b) * a + static_cast<std::int64_t>(m.d) * b,
-                        static_cast<std::int64_t>(m.a) * c + static_cast<std::int64_t>(m.c) * d,
-                        static_cast<std::int64_t>(m.b) * c + static_cast<std::int64_t>(m.d) * d };
-  std::uint64_t mag = 0U;
-  for (std::uint32_t i = 0U; i < 4U; ++i) {
-    mag |= static_cast<std::uint64_t>(v[i] < 0 ? -v[i] : v[i]);
+  /**
+   * Set the identity: one user unit is one pixel
+   * \param m Matrix
+   */
+  static void identity(matrix_type& m)
+  {
+    m.a = m.d = UNIT;
+    m.b = m.c = 0;
+    m.e = m.f = 0;
+    m.shift = 30;
   }
-  // normalize the mantissas to 30 bit
-  const std::int32_t n = static_cast<std::int32_t>(bits(mag));
-  std::int32_t sh = n - 30;                   // shift right of the products
-  std::int32_t s  = m.shift + shift - sh;     // exponent of the mantissas
-  if (s > 52) {
-    // tiny values lose their bits
-    sh += s - 52;
-    s   = 52;
+
+
+  /**
+   * Transform a vector by the linear part
+   * \param m Matrix
+   * \param x X component in 16.16 format
+   * \param y Y component in 16.16 format
+   * \param ox X component in device space, 26.6 format, not limited
+   * \param oy Y component in device space
+   */
+  static void linear(const matrix_type& m, fix_type x, fix_type y, std::int64_t& ox, std::int64_t& oy)
+  {
+    // 16.16 to 26.6 are 10 bits
+    const std::uint32_t s = static_cast<std::uint32_t>(m.shift) + 10U;
+    const std::int64_t  h = 1LL << (s - 1U);
+    ox = (static_cast<std::int64_t>(m.a) * x + static_cast<std::int64_t>(m.c) * y + h) >> s;
+    oy = (static_cast<std::int64_t>(m.b) * x + static_cast<std::int64_t>(m.d) * y + h) >> s;
   }
-  for (std::uint32_t i = 0U; i < 4U; ++i) {
-    if (s < 0) {
-      // huge values saturate
-      v[i] = v[i] > 0 ? UNIT : (v[i] < 0 ? -UNIT : 0);
-    }
-    else if (sh >= 0) {
-      v[i] = sh < 63 ? v[i] >> static_cast<std::uint32_t>(sh) : 0;
-    }
-    else {
-      v[i] = shl(v[i], static_cast<std::uint32_t>(-sh));
-    }
+
+
+  /**
+   * Transform a vector, the translation is not applied
+   * \param m Matrix
+   * \param x X component in 16.16 format
+   * \param y Y component in 16.16 format
+   * \return Vector in device space, 26.6 format
+   */
+  static point_type vector(const matrix_type& m, fix_type x, fix_type y)
+  {
+    std::int64_t ox, oy;
+    matrix::linear(m, x, y, ox, oy);
+    const point_type p = { device(ox), device(oy) };
+    return p;
   }
-  m.a = static_cast<std::int32_t>(v[0]);
-  m.b = static_cast<std::int32_t>(v[1]);
-  m.c = static_cast<std::int32_t>(v[2]);
-  m.d = static_cast<std::int32_t>(v[3]);
-  m.shift = s < 0 ? 0 : (n ? s : 30);
-}
 
 
-/**
- * Scale: m = m * scale(x, y)
- * \param m Matrix
- * \param x X scale in 16.16 format
- * \param y Y scale in 16.16 format
- */
-inline void matrix_scale(matrix_type& m, fix_type x, fix_type y)
-{
-  matrix_multiply(m, x, 0, 0, y, 16, 0, 0);
-}
+  /**
+   * Transform a point
+   * \param m Matrix
+   * \param x X coordinate in 16.16 format
+   * \param y Y coordinate in 16.16 format
+   * \return Point in device space, 26.6 format
+   */
+  static point_type map(const matrix_type& m, fix_type x, fix_type y)
+  {
+    std::int64_t ox, oy;
+    matrix::linear(m, x, y, ox, oy);
+    const point_type p = { device(ox + m.e), device(oy + m.f) };
+    return p;
+  }
 
 
-/**
- * Rotate: m = m * rotate(angle)
- * \param m Matrix
- * \param a Binary angle
- */
-inline void matrix_rotate(matrix_type& m, std::uint32_t a)
-{
-  std::int32_t s, c;
-  sincos(a, s, c);
-  matrix_multiply(m, c, s, -s, c, 30, 0, 0);
-}
+  /**
+   * Translate: m = m * translate(x, y)
+   * \param m Matrix
+   * \param x X translation in 16.16 format
+   * \param y Y translation in 16.16 format
+   */
+  static void translate(matrix_type& m, fix_type x, fix_type y)
+  {
+    std::int64_t ox, oy;
+    matrix::linear(m, x, y, ox, oy);
+    m.e = sat(m.e + ox);
+    m.f = sat(m.f + oy);
+  }
 
 
-/**
- * Skew: m = m * skewX(angle) or m * skewY(angle)
- * \param m Matrix
- * \param a Binary angle
- * \param y True for skewY, false for skewX
- */
-inline void matrix_skew(matrix_type& m, std::uint32_t a, bool y)
-{
-  std::int32_t s, c;
-  sincos(a, s, c);
-  // tangent in 16.16 format, saturated at 90 degree
-  const fix_type t = c ? sat(shl(s, 16U) / c) : (s < 0 ? -FIX_MAX : FIX_MAX);
-  matrix_multiply(m, FIX_ONE, y ? t : 0, y ? 0 : t, FIX_ONE, 16, 0, 0);
-}
+  /**
+   * Get the determinant of the linear part
+   * \param m Matrix
+   * \return Determinant of the mantissas, 0 if the matrix is singular. The sign is negative if the matrix mirrors
+   */
+  static std::int64_t det(const matrix_type& m)
+  {
+    return static_cast<std::int64_t>(m.a) * m.d - static_cast<std::int64_t>(m.b) * m.c;
+  }
+
+
+  /**
+   * Multiply a matrix with a transformation: m = m * t, t is applied first
+   * \param m Matrix
+   * \param a Linear part of t, the values are a * 2^-shift
+   * \param b Linear part of t
+   * \param c Linear part of t
+   * \param d Linear part of t
+   * \param shift Exponent of the linear part of t, 0 to 30
+   * \param e Translation of t in user space, 16.16 format
+   * \param f Translation of t in user space, 16.16 format
+   */
+  static void multiply(matrix_type& m, std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d, std::int32_t shift,
+                              fix_type e, fix_type f)
+  {
+    // the translation of t is a vector of the old user space
+    matrix::translate(m, e, f);
+
+    std::int64_t v[4] = { static_cast<std::int64_t>(m.a) * a + static_cast<std::int64_t>(m.c) * b,
+                          static_cast<std::int64_t>(m.b) * a + static_cast<std::int64_t>(m.d) * b,
+                          static_cast<std::int64_t>(m.a) * c + static_cast<std::int64_t>(m.c) * d,
+                          static_cast<std::int64_t>(m.b) * c + static_cast<std::int64_t>(m.d) * d };
+    std::uint64_t mag = 0U;
+    for (std::uint32_t i = 0U; i < 4U; ++i) {
+      mag |= static_cast<std::uint64_t>(v[i] < 0 ? -v[i] : v[i]);
+    }
+    // normalize the mantissas to 30 bit
+    const std::int32_t n = static_cast<std::int32_t>(bits(mag));
+    std::int32_t sh = n - 30;                   // shift right of the products
+    std::int32_t s  = m.shift + shift - sh;     // exponent of the mantissas
+    if (s > 52) {
+      // tiny values lose their bits
+      sh += s - 52;
+      s   = 52;
+    }
+    for (std::uint32_t i = 0U; i < 4U; ++i) {
+      if (s < 0) {
+        // huge values saturate
+        v[i] = v[i] > 0 ? UNIT : (v[i] < 0 ? -UNIT : 0);
+      }
+      else if (sh >= 0) {
+        v[i] = sh < 63 ? v[i] >> static_cast<std::uint32_t>(sh) : 0;
+      }
+      else {
+        v[i] = shl(v[i], static_cast<std::uint32_t>(-sh));
+      }
+    }
+    m.a = static_cast<std::int32_t>(v[0]);
+    m.b = static_cast<std::int32_t>(v[1]);
+    m.c = static_cast<std::int32_t>(v[2]);
+    m.d = static_cast<std::int32_t>(v[3]);
+    m.shift = s < 0 ? 0 : (n ? s : 30);
+  }
+
+
+  /**
+   * Scale: m = m * scale(x, y)
+   * \param m Matrix
+   * \param x X scale in 16.16 format
+   * \param y Y scale in 16.16 format
+   */
+  static void scale(matrix_type& m, fix_type x, fix_type y)
+  {
+    matrix::multiply(m, x, 0, 0, y, 16, 0, 0);
+  }
+
+
+  /**
+   * Rotate: m = m * rotate(angle)
+   * \param m Matrix
+   * \param a Binary angle
+   */
+  static void rotate(matrix_type& m, std::uint32_t a)
+  {
+    std::int32_t s, c;
+    math::sincos(a, s, c);
+    matrix::multiply(m, c, s, -s, c, 30, 0, 0);
+  }
+
+
+  /**
+   * Skew: m = m * skewX(angle) or m * skewY(angle)
+   * \param m Matrix
+   * \param a Binary angle
+   * \param y True for skewY, false for skewX
+   */
+  static void skew(matrix_type& m, std::uint32_t a, bool y)
+  {
+    std::int32_t s, c;
+    math::sincos(a, s, c);
+    // tangent in 16.16 format, saturated at 90 degree
+    const fix_type t = c ? sat(shl(s, 16U) / c) : (s < 0 ? -FIX_MAX : FIX_MAX);
+    matrix::multiply(m, FIX_ONE, y ? t : 0, y ? 0 : t, FIX_ONE, 16, 0, 0);
+  }
+};
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1811,7 +1819,7 @@ class tracer
   inline point_type space(fix_type x, fix_type y) const
   {
     const point_type p = { x, y };
-    return device_ ? matrix_map(m_, x, y) : p;
+    return device_ ? matrix::map(m_, x, y) : p;
   }
 
 
@@ -1824,7 +1832,7 @@ class tracer
   inline point_type vector(fix_type x, fix_type y) const
   {
     const point_type p = { x, y };
-    return device_ ? matrix_vector(m_, x, y) : p;
+    return device_ ? matrix::vector(m_, x, y) : p;
   }
 
 
@@ -1835,7 +1843,7 @@ class tracer
    */
   inline std::int32_t size(const point_type& v) const
   {
-    const point_type d = device_ ? v : matrix_vector(m_, v.x, v.y);
+    const point_type d = device_ ? v : matrix::vector(m_, v.x, v.y);
     return abs32(d.x) + abs32(d.y);
   }
 
@@ -1978,11 +1986,11 @@ class tracer
     // the arc is within the flatness if (1 - cos) * radius <= 4 * flatness
     const bool flat = static_cast<std::int64_t>((1L << 28U) - dot) * radius_ <= (static_cast<std::int64_t>(4 * SVG_CFG_FLATNESS) << 28U);
     if (!flat && (smooth || (join_ == join_round))) {
-      const std::uint32_t turn = polar(dot, cross, nullptr);
+      const std::uint32_t turn = math::polar(dot, cross, nullptr);
       const std::int64_t  phi  = static_cast<std::int32_t>(turn);
-      const std::uint32_t n    = arc_steps(static_cast<std::uint64_t>(phi < 0 ? -phi : phi), radius_);
+      const std::uint32_t n    = math::arc_steps(static_cast<std::uint64_t>(phi < 0 ? -phi : phi), radius_);
       std::int32_t s, c;
-      sincos(static_cast<std::uint32_t>(phi / static_cast<std::int64_t>(n)), s, c);
+      math::sincos(static_cast<std::uint32_t>(phi / static_cast<std::int64_t>(n)), s, c);
       round(v, a, b, (left ? n1.x : -n1.x) * 65536, (left ? n1.y : -n1.y) * 65536, s, c, n, left);
     }
     else if (!flat && !smooth && (join_ == join_miter) && (limit_ * ((1LL << 28U) + dot) >= (2LL << 44U))) {
@@ -2328,7 +2336,7 @@ class tracer
       return;
     }
 #endif
-    const point_type p = device_ ? s : matrix_map(m_, s.x, s.y);
+    const point_type p = device_ ? s : matrix::map(m_, s.x, s.y);
 #ifdef SVG_SUPPORT_STROKE
     if (stroke_) {
       point_type   n;
@@ -2521,10 +2529,10 @@ class tracer
 #else
     const std::int32_t  r  = ru > rv ? ru : rv;
 #endif
-    const std::int64_t  n  = arc_steps(static_cast<std::uint64_t>(sweep < 0 ? -sweep : sweep), r);
+    const std::int64_t  n  = math::arc_steps(static_cast<std::uint64_t>(sweep < 0 ? -sweep : sweep), r);
     std::int32_t ss, sc, rs, rc;
-    sincos(start, ss, sc);
-    sincos(static_cast<std::uint32_t>(sweep / n), rs, rc);
+    math::sincos(start, ss, sc);
+    math::sincos(static_cast<std::uint32_t>(sweep / n), rs, rc);
 #ifdef SVG_SUPPORT_STROKE
     // the tangent is the derivative of the ellipse in the direction of the arc
     const std::int64_t dir = sweep < 0 ? -1 : 1;
@@ -2696,13 +2704,13 @@ public:
     body_   = false;
     cap_    = stroke.cap;
     join_   = stroke.join;
-    first_  = cur_ = matrix_map(m_, 0, 0);
+    first_  = cur_ = matrix::map(m_, 0, 0);
     sfirst_ = scur_ = space(0, 0);
 
     // the device offsets of the unit normals (1, 0) and (0, 1)
     const fix_type half = stroke.width / 2;
-    const point_type ox = matrix_vector(m_, half, 0);
-    const point_type oy = matrix_vector(m_, 0, half);
+    const point_type ox = matrix::vector(m_, half, 0);
+    const point_type oy = matrix::vector(m_, 0, half);
     l_[0] = device_ ? half >> 10U : ox.x;
     l_[1] = device_ ? 0 : ox.y;
     l_[2] = device_ ? 0 : oy.x;
@@ -2719,8 +2727,8 @@ public:
     reach_ = device(reach + 64);
 
     // a round cap is a half turn
-    cap_n_ = arc_steps(0x80000000U, radius_);
-    sincos(0U - 0x80000000U / cap_n_, cap_s_, cap_c_);
+    cap_n_ = math::arc_steps(0x80000000U, radius_);
+    math::sincos(0U - 0x80000000U / cap_n_, cap_s_, cap_c_);
 
 #ifdef SVG_SUPPORT_DASH
     // an odd number of dash lengths is repeated to get an even number
@@ -2762,8 +2770,8 @@ public:
     if (stroke.fixed) {
       return period >= FIX_ONE;
     }
-    const point_type x = matrix_vector(m, sat(period), 0);
-    const point_type y = matrix_vector(m, 0, sat(period));
+    const point_type x = matrix::vector(m, sat(period), 0);
+    const point_type y = matrix::vector(m, 0, sat(period));
     return (abs32(x.x) + abs32(x.y) >= 64) || (abs32(y.x) + abs32(y.y) >= 64);
   }
 
@@ -2788,7 +2796,7 @@ public:
   {
     finish(false);
     sfirst_ = scur_ = space(x, y);
-    first_  = cur_  = device_ ? scur_ : matrix_map(m_, x, y);
+    first_  = cur_  = device_ ? scur_ : matrix::map(m_, x, y);
 #ifdef SVG_SUPPORT_STROKE
     fresh_  = true;
 #endif
@@ -2869,14 +2877,14 @@ public:
     }
     // half of the chord in the unrotated ellipse
     std::int32_t rs, rc;
-    sincos(rotation, rs, rc);
+    math::sincos(rotation, rs, rc);
     const std::int64_t hx = (static_cast<std::int64_t>(x0) - x) / 2;
     const std::int64_t hy = (static_cast<std::int64_t>(y0) - y) / 2;
     const std::int64_t px = ( rc * hx + rs * hy) >> 30U;
     const std::int64_t py = (-rs * hx + rc * hy) >> 30U;
     // the ellipse scaled to the unit circle: angle and half length of the chord, 2.30 format
     std::int64_t len;
-    const std::uint32_t alpha = polar(shl(px, 30U) / rx, shl(py, 30U) / ry, &len);
+    const std::uint32_t alpha = math::polar(shl(px, 30U) / rx, shl(py, 30U) / ry, &len);
     std::int64_t  dist  = 0;              // distance of the center to the chord
     std::uint32_t beta  = 0x40000000U;    // half of the angle of the small arc
     if (len >= UNIT) {
@@ -2886,13 +2894,13 @@ public:
       ry = len > limit / ry ? FIX_MAX : static_cast<fix_type>((ry * len) >> 30U);
     }
     else {
-      dist = isqrt64(static_cast<std::uint64_t>((1LL << 60U) - len * len));
-      beta = polar(dist, len, nullptr);
+      dist = math::isqrt64(static_cast<std::uint64_t>((1LL << 60U) - len * len));
+      beta = math::polar(dist, len, nullptr);
     }
     // the center is on the left or on the right of the chord
     const bool left = large != sweep;
     std::int32_t as, ac;
-    sincos(alpha, as, ac);
+    math::sincos(alpha, as, ac);
     const std::int64_t ux = ((left ? dist : -dist) * as) >> 30U;
     const std::int64_t uy = ((left ? -dist : dist) * ac) >> 30U;
     const std::int64_t ex = (rx * ux) >> 30U;
@@ -3404,532 +3412,535 @@ public:
 // and the end of the value, the position is moved behind the parsed part.
 // A parser which fails doesn't move the position
 
-/**
- * Skip white space
- * \param p Position
- * \param end End of the value
- */
-inline void skip_space(const char*& p, const char* end)
+struct parse
 {
-  while ((p < end) && is_space(*p)) {
-    ++p;
-  }
-}
-
-
-/**
- * Skip the separator of a list: white space with one optional comma
- * \param p Position
- * \param end End of the value
- */
-inline void skip_separator(const char*& p, const char* end)
-{
-  skip_space(p, end);
-  if ((p < end) && (*p == ',')) {
-    ++p;
-    skip_space(p, end);
-  }
-}
-
-
-/**
- * Parse a number
- * \param p Position
- * \param end End of the value
- * \param value Number in 16.16 format, saturated
- * \return True if there's a number
- */
-inline bool number(const char*& p, const char* end, fix_type& value)
-{
-  // 2^32 / 10^i
-  static const std::uint32_t TENTH[9] = { 429496729U, 42949672U, 4294967U, 429496U, 42949U, 4294U, 429U, 42U, 4U };
-  const char* s = p;
-  const bool negative = (s < end) && (*s == '-');
-  s += ((s < end) && ((*s == '-') || (*s == '+'))) ? 1 : 0;
-  // the number in 32.32 format
-  std::uint64_t v = 0U;
-  bool digits = false;
-  for (; (s < end) && is_digit(*s); ++s) {
-    v = v < (100000ULL << 32U) ? v * 10U + (static_cast<std::uint64_t>(*s - '0') << 32U) : v;
-    digits = true;
-  }
-  if ((s < end) && (*s == '.')) {
-    const char* f = s + 1;
-    for (std::uint32_t i = 0U; (f < end) && is_digit(*f); ++f, ++i) {
-      v += i < 9U ? static_cast<std::uint32_t>(*f - '0') * TENTH[i] : 0U;
-      digits = true;
-    }
-    s = digits ? f : s;
-  }
-  if (!digits) {
-    return false;
-  }
-  if ((s < end) && ((*s == 'e') || (*s == 'E'))) {
-    const char* e = s + 1;
-    const bool down = (e < end) && (*e == '-');
-    e += ((e < end) && ((*e == '-') || (*e == '+'))) ? 1 : 0;
-    if ((e < end) && is_digit(*e)) {
-      // an exponent, not a unit like em
-      std::uint32_t exp = 0U;
-      for (; (e < end) && is_digit(*e); ++e) {
-        exp = exp < 100U ? exp * 10U + static_cast<std::uint32_t>(*e - '0') : exp;
-      }
-      for (; exp && v; --exp) {
-        if (down) {
-          v = (v + 5U) / 10U;
-        }
-        else if (v < (1ULL << 59U)) {
-          v *= 10U;
-        }
-      }
-      s = e;
-    }
-  }
-  const std::int64_t r = static_cast<std::int64_t>((v + 0x8000U) >> 16U);
-  value = sat(negative ? -r : r);
-  p     = s;
-  return true;
-}
-
-
-/**
- * Parse a list of numbers
- * \param p Position
- * \param end End of the value
- * \param values Numbers in 16.16 format
- * \param count Maximum number of numbers
- * \return Number of numbers
- */
-inline std::uint32_t numbers(const char*& p, const char* end, fix_type* values, std::uint32_t count)
-{
-  std::uint32_t n = 0U;
-  for (; n < count; ++n) {
-    const char* s = p;
-    if (n) {
-      skip_separator(s, end);
-    }
-    else {
-      skip_space(s, end);
-    }
-    if (!number(s, end, values[n])) {
-      break;
-    }
-    p = s;
-  }
-  return n;
-}
-
-
-/**
- * Parse a length with an optional unit
- * \param p Position
- * \param end End of the value
- * \param value Length in pixel, 16.16 format, or the percentage
- * \param percent True if the length is a percentage
- * \return True if there's a length
- */
-inline bool length(const char*& p, const char* end, fix_type& value, bool& percent)
-{
-  skip_space(p, end);
-  if (!number(p, end, value)) {
-    return false;
-  }
-  percent = (p < end) && (*p == '%');
-  if (end - p >= 2) {
-    // units per inch in 16.16 format, 0 for pixel
-    const slice_type unit = { p, p + 2 };
-    const fix_type per = equal(unit, "pt") ? 72 * FIX_ONE : (equal(unit, "pc") ? 6 * FIX_ONE : (equal(unit, "mm") ? 1664614 :
-                        (equal(unit, "cm") ? 166461 : (equal(unit, "in") ? FIX_ONE : 0))));
-    if (per) {
-      value = sat(static_cast<std::int64_t>(value) * (SVG_CFG_DPI * FIX_ONE) / per);
-    }
-  }
-  return true;
-}
-
-
-/**
- * Compare a slice with a keyword without case
- * \param s Slice
- * \param keyword Keyword in lower case, zero terminated
- * \return Negative, 0 or positive if the slice is before, equal to or behind the keyword
- */
-inline std::int32_t compare(const slice_type& s, const char* keyword)
-{
-  const char* p = s.begin;
-  for (; (p < s.end) && *keyword; ++p, ++keyword) {
-    const char c = ((*p >= 'A') && (*p <= 'Z')) ? static_cast<char>(*p + ('a' - 'A')) : *p;
-    if (c != *keyword) {
-      return c < *keyword ? -1 : 1;
-    }
-  }
-  return p < s.end ? 1 : (*keyword ? -1 : 0);
-}
-
-
-// color keyword
-typedef struct tag_keyword_type {
-  const char*   name;
-  std::uint32_t color;
-} keyword_type;
-
-
-/**
- * Parse a color
- * \param s Value of the color: #rgb, #rrggbb, rgb(r, g, b) with integers or percentages, or a keyword
- * \param color Opaque color in ARGB format
- * \return True if the value is a color
- */
-inline bool color(slice_type s, color_type& color)
-{
-  // keywords in alphabetical order
-  static const keyword_type KEYWORD[] = {
-#ifdef SVG_SUPPORT_COLOR_NAMES
-    { "aliceblue", 0xF0F8FFU }, { "antiquewhite", 0xFAEBD7U }, { "aqua", 0x00FFFFU }, { "aquamarine", 0x7FFFD4U },
-    { "azure", 0xF0FFFFU }, { "beige", 0xF5F5DCU }, { "bisque", 0xFFE4C4U }, { "black", 0x000000U },
-    { "blanchedalmond", 0xFFEBCDU }, { "blue", 0x0000FFU }, { "blueviolet", 0x8A2BE2U }, { "brown", 0xA52A2AU },
-    { "burlywood", 0xDEB887U }, { "cadetblue", 0x5F9EA0U }, { "chartreuse", 0x7FFF00U }, { "chocolate", 0xD2691EU },
-    { "coral", 0xFF7F50U }, { "cornflowerblue", 0x6495EDU }, { "cornsilk", 0xFFF8DCU }, { "crimson", 0xDC143CU },
-    { "cyan", 0x00FFFFU }, { "darkblue", 0x00008BU }, { "darkcyan", 0x008B8BU }, { "darkgoldenrod", 0xB8860BU },
-    { "darkgray", 0xA9A9A9U }, { "darkgreen", 0x006400U }, { "darkgrey", 0xA9A9A9U }, { "darkkhaki", 0xBDB76BU },
-    { "darkmagenta", 0x8B008BU }, { "darkolivegreen", 0x556B2FU }, { "darkorange", 0xFF8C00U }, { "darkorchid", 0x9932CCU },
-    { "darkred", 0x8B0000U }, { "darksalmon", 0xE9967AU }, { "darkseagreen", 0x8FBC8FU }, { "darkslateblue", 0x483D8BU },
-    { "darkslategray", 0x2F4F4FU }, { "darkslategrey", 0x2F4F4FU }, { "darkturquoise", 0x00CED1U }, { "darkviolet", 0x9400D3U },
-    { "deeppink", 0xFF1493U }, { "deepskyblue", 0x00BFFFU }, { "dimgray", 0x696969U }, { "dimgrey", 0x696969U },
-    { "dodgerblue", 0x1E90FFU }, { "firebrick", 0xB22222U }, { "floralwhite", 0xFFFAF0U }, { "forestgreen", 0x228B22U },
-    { "fuchsia", 0xFF00FFU }, { "gainsboro", 0xDCDCDCU }, { "ghostwhite", 0xF8F8FFU }, { "gold", 0xFFD700U },
-    { "goldenrod", 0xDAA520U }, { "gray", 0x808080U }, { "green", 0x008000U }, { "greenyellow", 0xADFF2FU },
-    { "grey", 0x808080U }, { "honeydew", 0xF0FFF0U }, { "hotpink", 0xFF69B4U }, { "indianred", 0xCD5C5CU },
-    { "indigo", 0x4B0082U }, { "ivory", 0xFFFFF0U }, { "khaki", 0xF0E68CU }, { "lavender", 0xE6E6FAU },
-    { "lavenderblush", 0xFFF0F5U }, { "lawngreen", 0x7CFC00U }, { "lemonchiffon", 0xFFFACDU }, { "lightblue", 0xADD8E6U },
-    { "lightcoral", 0xF08080U }, { "lightcyan", 0xE0FFFFU }, { "lightgoldenrodyellow", 0xFAFAD2U }, { "lightgray", 0xD3D3D3U },
-    { "lightgreen", 0x90EE90U }, { "lightgrey", 0xD3D3D3U }, { "lightpink", 0xFFB6C1U }, { "lightsalmon", 0xFFA07AU },
-    { "lightseagreen", 0x20B2AAU }, { "lightskyblue", 0x87CEFAU }, { "lightslategray", 0x778899U }, { "lightslategrey", 0x778899U },
-    { "lightsteelblue", 0xB0C4DEU }, { "lightyellow", 0xFFFFE0U }, { "lime", 0x00FF00U }, { "limegreen", 0x32CD32U },
-    { "linen", 0xFAF0E6U }, { "magenta", 0xFF00FFU }, { "maroon", 0x800000U }, { "mediumaquamarine", 0x66CDAAU },
-    { "mediumblue", 0x0000CDU }, { "mediumorchid", 0xBA55D3U }, { "mediumpurple", 0x9370DBU }, { "mediumseagreen", 0x3CB371U },
-    { "mediumslateblue", 0x7B68EEU }, { "mediumspringgreen", 0x00FA9AU }, { "mediumturquoise", 0x48D1CCU }, { "mediumvioletred", 0xC71585U },
-    { "midnightblue", 0x191970U }, { "mintcream", 0xF5FFFAU }, { "mistyrose", 0xFFE4E1U }, { "moccasin", 0xFFE4B5U },
-    { "navajowhite", 0xFFDEADU }, { "navy", 0x000080U }, { "oldlace", 0xFDF5E6U }, { "olive", 0x808000U },
-    { "olivedrab", 0x6B8E23U }, { "orange", 0xFFA500U }, { "orangered", 0xFF4500U }, { "orchid", 0xDA70D6U },
-    { "palegoldenrod", 0xEEE8AAU }, { "palegreen", 0x98FB98U }, { "paleturquoise", 0xAFEEEEU }, { "palevioletred", 0xDB7093U },
-    { "papayawhip", 0xFFEFD5U }, { "peachpuff", 0xFFDAB9U }, { "peru", 0xCD853FU }, { "pink", 0xFFC0CBU },
-    { "plum", 0xDDA0DDU }, { "powderblue", 0xB0E0E6U }, { "purple", 0x800080U }, { "red", 0xFF0000U },
-    { "rosybrown", 0xBC8F8FU }, { "royalblue", 0x4169E1U }, { "saddlebrown", 0x8B4513U }, { "salmon", 0xFA8072U },
-    { "sandybrown", 0xF4A460U }, { "seagreen", 0x2E8B57U }, { "seashell", 0xFFF5EEU }, { "sienna", 0xA0522DU },
-    { "silver", 0xC0C0C0U }, { "skyblue", 0x87CEEBU }, { "slateblue", 0x6A5ACDU }, { "slategray", 0x708090U },
-    { "slategrey", 0x708090U }, { "snow", 0xFFFAFAU }, { "springgreen", 0x00FF7FU }, { "steelblue", 0x4682B4U },
-    { "tan", 0xD2B48CU }, { "teal", 0x008080U }, { "thistle", 0xD8BFD8U }, { "tomato", 0xFF6347U },
-    { "turquoise", 0x40E0D0U }, { "violet", 0xEE82EEU }, { "wheat", 0xF5DEB3U }, { "white", 0xFFFFFFU },
-    { "whitesmoke", 0xF5F5F5U }, { "yellow", 0xFFFF00U }, { "yellowgreen", 0x9ACD32U }
-#else
-    { "aqua", 0x00FFFFU }, { "black", 0x000000U }, { "blue", 0x0000FFU }, { "fuchsia", 0xFF00FFU },
-    { "gray", 0x808080U }, { "green", 0x008000U }, { "lime", 0x00FF00U }, { "maroon", 0x800000U },
-    { "navy", 0x000080U }, { "olive", 0x808000U }, { "purple", 0x800080U }, { "red", 0xFF0000U },
-    { "silver", 0xC0C0C0U }, { "teal", 0x008080U }, { "white", 0xFFFFFFU }, { "yellow", 0xFFFF00U }
-#endif
-  };
-
-  s = trim(s);
-  if (s.begin >= s.end) {
-    return false;
-  }
-  if (*s.begin == '#') {
-    // 3 or 6 hex digits
-    std::uint32_t v = 0U;
-    const std::size_t n = static_cast<std::size_t>(s.end - s.begin) - 1U;
-    if ((n != 3U) && (n != 6U)) {
-      return false;
-    }
-    for (const char* p = s.begin + 1; p < s.end; ++p) {
-      const char c = *p;
-      const std::uint32_t d = is_digit(c) ? static_cast<std::uint32_t>(c - '0')
-                            : (((c >= 'a') && (c <= 'f')) ? static_cast<std::uint32_t>(c - 'a') + 10U
-                            : (((c >= 'A') && (c <= 'F')) ? static_cast<std::uint32_t>(c - 'A') + 10U : 16U));
-      if (d > 15U) {
-        return false;
-      }
-      // a digit of the short form is doubled
-      v = n == 3U ? (v << 8U) | (d * 17U) : (v << 4U) | d;
-    }
-    color = 0xFF000000U | v;
-    return true;
-  }
-  const slice_type func = { s.begin, s.end - s.begin >= 4 ? s.begin + 4 : s.end };
-  if (compare(func, "rgb(") == 0) {
-    const char* p = s.begin + 4;
-    std::uint32_t v = 0U;
-    for (std::uint32_t i = 0U; i < 3U; ++i) {
-      fix_type c;
-      if (i) {
-        skip_separator(p, s.end);
-      }
-      else {
-        skip_space(p, s.end);
-      }
-      if (!number(p, s.end, c)) {
-        return false;
-      }
-      if ((p < s.end) && (*p == '%')) {
-        // 100% is 255
-        ++p;
-        c = fix_mul(c, 167117);
-      }
-      c = c < 0 ? 0 : (c > 255 * FIX_ONE ? 255 * FIX_ONE : c);
-      v = (v << 8U) | static_cast<std::uint32_t>((c + FIX_ONE / 2) >> 16U);
-    }
-    skip_space(p, s.end);
-    if ((p + 1 != s.end) || (*p != ')')) {
-      return false;
-    }
-    color = 0xFF000000U | v;
-    return true;
-  }
-  // binary search of the keyword
-  std::uint32_t lo = 0U, hi = sizeof(KEYWORD) / sizeof(KEYWORD[0]);
-  while (lo < hi) {
-    const std::uint32_t mid = (lo + hi) / 2U;
-    const std::int32_t  c   = compare(s, KEYWORD[mid].name);
-    if (c == 0) {
-      color = 0xFF000000U | KEYWORD[mid].color;
-      return true;
-    }
-    if (c < 0) {
-      hi = mid;
-    }
-    else {
-      lo = mid + 1U;
-    }
-  }
-  return false;
-}
-
-
-/**
- * Parse a list of transformations and apply it to a matrix
- * \param s Value: matrix(), translate(), scale(), rotate(), skewX() and skewY()
- * \param m Matrix, not changed if the value is not valid
- * \return True if the value is valid
- */
-inline bool transform(slice_type s, matrix_type& m)
-{
-  matrix_type t = m;
-  const char* p = s.begin;
-  for (;;) {
-    skip_separator(p, s.end);
-    if (p >= s.end) {
-      m = t;
-      return true;
-    }
-    slice_type name = { p, p };
-    while ((p < s.end) && (*p != '(') && !is_space(*p)) {
+  /**
+   * Skip white space
+   * \param p Position
+   * \param end End of the value
+   */
+  static void space(const char*& p, const char* end)
+  {
+    while ((p < end) && is_space(*p)) {
       ++p;
     }
-    name.end = p;
-    skip_space(p, s.end);
-    if ((p >= s.end) || (*p != '(')) {
-      return false;
-    }
-    ++p;
-    fix_type v[6];
-    const std::uint32_t n = numbers(p, s.end, v, 6U);
-    skip_space(p, s.end);
-    if ((p >= s.end) || (*p != ')')) {
-      return false;
-    }
-    ++p;
-    if (equal(name, "matrix") && (n == 6U)) {
-      matrix_multiply(t, v[0], v[1], v[2], v[3], 16, v[4], v[5]);
-    }
-    else if (equal(name, "translate") && ((n == 1U) || (n == 2U))) {
-      matrix_translate(t, v[0], n == 2U ? v[1] : 0);
-    }
-    else if (equal(name, "scale") && ((n == 1U) || (n == 2U))) {
-      matrix_scale(t, v[0], n == 2U ? v[1] : v[0]);
-    }
-    else if (equal(name, "rotate") && ((n == 1U) || (n == 3U))) {
-      // rotation around a point
-      if (n == 3U) {
-        matrix_translate(t, v[1], v[2]);
-      }
-      matrix_rotate(t, angle(v[0]));
-      if (n == 3U) {
-        matrix_translate(t, -v[1], -v[2]);
-      }
-    }
-    else if ((equal(name, "skewX") || equal(name, "skewY")) && (n == 1U)) {
-      matrix_skew(t, angle(v[0]), name.end[-1] == 'Y');
-    }
-    else {
-      return false;
+  }
+
+
+  /**
+   * Skip the separator of a list: white space with one optional comma
+   * \param p Position
+   * \param end End of the value
+   */
+  static void separator(const char*& p, const char* end)
+  {
+    space(p, end);
+    if ((p < end) && (*p == ',')) {
+      ++p;
+      space(p, end);
     }
   }
-}
 
 
-/**
- * Parse path data and trace it
- * \param s Path data
- * \param t Tracer
- * \return True if the path is valid, an invalid path is traced up to the error
- */
-inline bool path(slice_type s, tracer& t)
-{
-  const char* p = s.begin;
-  fix_type x = 0, y = 0;          // actual point
-  fix_type sx = 0, sy = 0;        // start of the subpath
-  fix_type cx = 0, cy = 0;        // last control point
-  char     cmd = 0, last = 0;
-  for (;;) {
-    skip_separator(p, s.end);
-    if (p >= s.end) {
+  /**
+   * Parse a number
+   * \param p Position
+   * \param end End of the value
+   * \param value Number in 16.16 format, saturated
+   * \return True if there's a number
+   */
+  static bool number(const char*& p, const char* end, fix_type& value)
+  {
+    // 2^32 / 10^i
+    static const std::uint32_t TENTH[9] = { 429496729U, 42949672U, 4294967U, 429496U, 42949U, 4294U, 429U, 42U, 4U };
+    const char* s = p;
+    const bool negative = (s < end) && (*s == '-');
+    s += ((s < end) && ((*s == '-') || (*s == '+'))) ? 1 : 0;
+    // the number in 32.32 format
+    std::uint64_t v = 0U;
+    bool digits = false;
+    for (; (s < end) && is_digit(*s); ++s) {
+      v = v < (100000ULL << 32U) ? v * 10U + (static_cast<std::uint64_t>(*s - '0') << 32U) : v;
+      digits = true;
+    }
+    if ((s < end) && (*s == '.')) {
+      const char* f = s + 1;
+      for (std::uint32_t i = 0U; (f < end) && is_digit(*f); ++f, ++i) {
+        v += i < 9U ? static_cast<std::uint32_t>(*f - '0') * TENTH[i] : 0U;
+        digits = true;
+      }
+      s = digits ? f : s;
+    }
+    if (!digits) {
+      return false;
+    }
+    if ((s < end) && ((*s == 'e') || (*s == 'E'))) {
+      const char* e = s + 1;
+      const bool down = (e < end) && (*e == '-');
+      e += ((e < end) && ((*e == '-') || (*e == '+'))) ? 1 : 0;
+      if ((e < end) && is_digit(*e)) {
+        // an exponent, not a unit like em
+        std::uint32_t exp = 0U;
+        for (; (e < end) && is_digit(*e); ++e) {
+          exp = exp < 100U ? exp * 10U + static_cast<std::uint32_t>(*e - '0') : exp;
+        }
+        for (; exp && v; --exp) {
+          if (down) {
+            v = (v + 5U) / 10U;
+          }
+          else if (v < (1ULL << 59U)) {
+            v *= 10U;
+          }
+        }
+        s = e;
+      }
+    }
+    const std::int64_t r = static_cast<std::int64_t>((v + 0x8000U) >> 16U);
+    value = sat(negative ? -r : r);
+    p     = s;
+    return true;
+  }
+
+
+  /**
+   * Parse a list of numbers
+   * \param p Position
+   * \param end End of the value
+   * \param values Numbers in 16.16 format
+   * \param count Maximum number of numbers
+   * \return Number of numbers
+   */
+  static std::uint32_t numbers(const char*& p, const char* end, fix_type* values, std::uint32_t count)
+  {
+    std::uint32_t n = 0U;
+    for (; n < count; ++n) {
+      const char* s = p;
+      if (n) {
+        parse::separator(s, end);
+      }
+      else {
+        parse::space(s, end);
+      }
+      if (!parse::number(s, end, values[n])) {
+        break;
+      }
+      p = s;
+    }
+    return n;
+  }
+
+
+  /**
+   * Parse a length with an optional unit
+   * \param p Position
+   * \param end End of the value
+   * \param value Length in pixel, 16.16 format, or the percentage
+   * \param percent True if the length is a percentage
+   * \return True if there's a length
+   */
+  static bool length(const char*& p, const char* end, fix_type& value, bool& percent)
+  {
+    parse::space(p, end);
+    if (!parse::number(p, end, value)) {
+      return false;
+    }
+    percent = (p < end) && (*p == '%');
+    if (end - p >= 2) {
+      // units per inch in 16.16 format, 0 for pixel
+      const slice_type unit = { p, p + 2 };
+      const fix_type per = equal(unit, "pt") ? 72 * FIX_ONE : (equal(unit, "pc") ? 6 * FIX_ONE : (equal(unit, "mm") ? 1664614 :
+                          (equal(unit, "cm") ? 166461 : (equal(unit, "in") ? FIX_ONE : 0))));
+      if (per) {
+        value = sat(static_cast<std::int64_t>(value) * (SVG_CFG_DPI * FIX_ONE) / per);
+      }
+    }
+    return true;
+  }
+
+
+  /**
+   * Compare a slice with a keyword without case
+   * \param s Slice
+   * \param keyword Keyword in lower case, zero terminated
+   * \return Negative, 0 or positive if the slice is before, equal to or behind the keyword
+   */
+  static std::int32_t compare(const slice_type& s, const char* keyword)
+  {
+    const char* p = s.begin;
+    for (; (p < s.end) && *keyword; ++p, ++keyword) {
+      const char c = ((*p >= 'A') && (*p <= 'Z')) ? static_cast<char>(*p + ('a' - 'A')) : *p;
+      if (c != *keyword) {
+        return c < *keyword ? -1 : 1;
+      }
+    }
+    return p < s.end ? 1 : (*keyword ? -1 : 0);
+  }
+
+
+  // color keyword
+  typedef struct tag_keyword_type {
+    const char*   name;
+    std::uint32_t color;
+  } keyword_type;
+
+
+  /**
+   * Parse a color
+   * \param s Value of the color: #rgb, #rrggbb, rgb(r, g, b) with integers or percentages, or a keyword
+   * \param color Opaque color in ARGB format
+   * \return True if the value is a color
+   */
+  static bool color(slice_type s, color_type& color)
+  {
+    // keywords in alphabetical order
+    static const keyword_type KEYWORD[] = {
+#ifdef SVG_SUPPORT_COLOR_NAMES
+      { "aliceblue", 0xF0F8FFU }, { "antiquewhite", 0xFAEBD7U }, { "aqua", 0x00FFFFU }, { "aquamarine", 0x7FFFD4U },
+      { "azure", 0xF0FFFFU }, { "beige", 0xF5F5DCU }, { "bisque", 0xFFE4C4U }, { "black", 0x000000U },
+      { "blanchedalmond", 0xFFEBCDU }, { "blue", 0x0000FFU }, { "blueviolet", 0x8A2BE2U }, { "brown", 0xA52A2AU },
+      { "burlywood", 0xDEB887U }, { "cadetblue", 0x5F9EA0U }, { "chartreuse", 0x7FFF00U }, { "chocolate", 0xD2691EU },
+      { "coral", 0xFF7F50U }, { "cornflowerblue", 0x6495EDU }, { "cornsilk", 0xFFF8DCU }, { "crimson", 0xDC143CU },
+      { "cyan", 0x00FFFFU }, { "darkblue", 0x00008BU }, { "darkcyan", 0x008B8BU }, { "darkgoldenrod", 0xB8860BU },
+      { "darkgray", 0xA9A9A9U }, { "darkgreen", 0x006400U }, { "darkgrey", 0xA9A9A9U }, { "darkkhaki", 0xBDB76BU },
+      { "darkmagenta", 0x8B008BU }, { "darkolivegreen", 0x556B2FU }, { "darkorange", 0xFF8C00U }, { "darkorchid", 0x9932CCU },
+      { "darkred", 0x8B0000U }, { "darksalmon", 0xE9967AU }, { "darkseagreen", 0x8FBC8FU }, { "darkslateblue", 0x483D8BU },
+      { "darkslategray", 0x2F4F4FU }, { "darkslategrey", 0x2F4F4FU }, { "darkturquoise", 0x00CED1U }, { "darkviolet", 0x9400D3U },
+      { "deeppink", 0xFF1493U }, { "deepskyblue", 0x00BFFFU }, { "dimgray", 0x696969U }, { "dimgrey", 0x696969U },
+      { "dodgerblue", 0x1E90FFU }, { "firebrick", 0xB22222U }, { "floralwhite", 0xFFFAF0U }, { "forestgreen", 0x228B22U },
+      { "fuchsia", 0xFF00FFU }, { "gainsboro", 0xDCDCDCU }, { "ghostwhite", 0xF8F8FFU }, { "gold", 0xFFD700U },
+      { "goldenrod", 0xDAA520U }, { "gray", 0x808080U }, { "green", 0x008000U }, { "greenyellow", 0xADFF2FU },
+      { "grey", 0x808080U }, { "honeydew", 0xF0FFF0U }, { "hotpink", 0xFF69B4U }, { "indianred", 0xCD5C5CU },
+      { "indigo", 0x4B0082U }, { "ivory", 0xFFFFF0U }, { "khaki", 0xF0E68CU }, { "lavender", 0xE6E6FAU },
+      { "lavenderblush", 0xFFF0F5U }, { "lawngreen", 0x7CFC00U }, { "lemonchiffon", 0xFFFACDU }, { "lightblue", 0xADD8E6U },
+      { "lightcoral", 0xF08080U }, { "lightcyan", 0xE0FFFFU }, { "lightgoldenrodyellow", 0xFAFAD2U }, { "lightgray", 0xD3D3D3U },
+      { "lightgreen", 0x90EE90U }, { "lightgrey", 0xD3D3D3U }, { "lightpink", 0xFFB6C1U }, { "lightsalmon", 0xFFA07AU },
+      { "lightseagreen", 0x20B2AAU }, { "lightskyblue", 0x87CEFAU }, { "lightslategray", 0x778899U }, { "lightslategrey", 0x778899U },
+      { "lightsteelblue", 0xB0C4DEU }, { "lightyellow", 0xFFFFE0U }, { "lime", 0x00FF00U }, { "limegreen", 0x32CD32U },
+      { "linen", 0xFAF0E6U }, { "magenta", 0xFF00FFU }, { "maroon", 0x800000U }, { "mediumaquamarine", 0x66CDAAU },
+      { "mediumblue", 0x0000CDU }, { "mediumorchid", 0xBA55D3U }, { "mediumpurple", 0x9370DBU }, { "mediumseagreen", 0x3CB371U },
+      { "mediumslateblue", 0x7B68EEU }, { "mediumspringgreen", 0x00FA9AU }, { "mediumturquoise", 0x48D1CCU }, { "mediumvioletred", 0xC71585U },
+      { "midnightblue", 0x191970U }, { "mintcream", 0xF5FFFAU }, { "mistyrose", 0xFFE4E1U }, { "moccasin", 0xFFE4B5U },
+      { "navajowhite", 0xFFDEADU }, { "navy", 0x000080U }, { "oldlace", 0xFDF5E6U }, { "olive", 0x808000U },
+      { "olivedrab", 0x6B8E23U }, { "orange", 0xFFA500U }, { "orangered", 0xFF4500U }, { "orchid", 0xDA70D6U },
+      { "palegoldenrod", 0xEEE8AAU }, { "palegreen", 0x98FB98U }, { "paleturquoise", 0xAFEEEEU }, { "palevioletred", 0xDB7093U },
+      { "papayawhip", 0xFFEFD5U }, { "peachpuff", 0xFFDAB9U }, { "peru", 0xCD853FU }, { "pink", 0xFFC0CBU },
+      { "plum", 0xDDA0DDU }, { "powderblue", 0xB0E0E6U }, { "purple", 0x800080U }, { "red", 0xFF0000U },
+      { "rosybrown", 0xBC8F8FU }, { "royalblue", 0x4169E1U }, { "saddlebrown", 0x8B4513U }, { "salmon", 0xFA8072U },
+      { "sandybrown", 0xF4A460U }, { "seagreen", 0x2E8B57U }, { "seashell", 0xFFF5EEU }, { "sienna", 0xA0522DU },
+      { "silver", 0xC0C0C0U }, { "skyblue", 0x87CEEBU }, { "slateblue", 0x6A5ACDU }, { "slategray", 0x708090U },
+      { "slategrey", 0x708090U }, { "snow", 0xFFFAFAU }, { "springgreen", 0x00FF7FU }, { "steelblue", 0x4682B4U },
+      { "tan", 0xD2B48CU }, { "teal", 0x008080U }, { "thistle", 0xD8BFD8U }, { "tomato", 0xFF6347U },
+      { "turquoise", 0x40E0D0U }, { "violet", 0xEE82EEU }, { "wheat", 0xF5DEB3U }, { "white", 0xFFFFFFU },
+      { "whitesmoke", 0xF5F5F5U }, { "yellow", 0xFFFF00U }, { "yellowgreen", 0x9ACD32U }
+#else
+      { "aqua", 0x00FFFFU }, { "black", 0x000000U }, { "blue", 0x0000FFU }, { "fuchsia", 0xFF00FFU },
+      { "gray", 0x808080U }, { "green", 0x008000U }, { "lime", 0x00FF00U }, { "maroon", 0x800000U },
+      { "navy", 0x000080U }, { "olive", 0x808000U }, { "purple", 0x800080U }, { "red", 0xFF0000U },
+      { "silver", 0xC0C0C0U }, { "teal", 0x008080U }, { "white", 0xFFFFFFU }, { "yellow", 0xFFFF00U }
+#endif
+    };
+
+    s = trim(s);
+    if (s.begin >= s.end) {
+      return false;
+    }
+    if (*s.begin == '#') {
+      // 3 or 6 hex digits
+      std::uint32_t v = 0U;
+      const std::size_t n = static_cast<std::size_t>(s.end - s.begin) - 1U;
+      if ((n != 3U) && (n != 6U)) {
+        return false;
+      }
+      for (const char* p = s.begin + 1; p < s.end; ++p) {
+        const char c = *p;
+        const std::uint32_t d = is_digit(c) ? static_cast<std::uint32_t>(c - '0')
+                              : (((c >= 'a') && (c <= 'f')) ? static_cast<std::uint32_t>(c - 'a') + 10U
+                              : (((c >= 'A') && (c <= 'F')) ? static_cast<std::uint32_t>(c - 'A') + 10U : 16U));
+        if (d > 15U) {
+          return false;
+        }
+        // a digit of the short form is doubled
+        v = n == 3U ? (v << 8U) | (d * 17U) : (v << 4U) | d;
+      }
+      color = 0xFF000000U | v;
       return true;
     }
-    if (((*p >= 'A') && (*p <= 'Z')) || ((*p >= 'a') && (*p <= 'z'))) {
-      cmd = *p++;
-    }
-    else if (cmd == 'M') {
-      // more coordinates behind a move are lines
-      cmd = 'L';
-    }
-    else if (cmd == 'm') {
-      cmd = 'l';
-    }
-    else if ((cmd == 0) || (cmd == 'Z') || (cmd == 'z')) {
-      return false;
-    }
-    if ((last == 0) && (cmd != 'M') && (cmd != 'm')) {
-      // a path begins with a move
-      return false;
-    }
-    const bool rel = cmd >= 'a';
-    const char c   = rel ? static_cast<char>(cmd - ('a' - 'A')) : cmd;
-    fix_type v[7];
-    if (c == 'Z') {
-      t.close();
-      x = sx;
-      y = sy;
-    }
-    else if (c == 'A') {
-      // the flags are single digits which need no separator
-      bool ok = numbers(p, s.end, v, 3U) == 3U;
-      for (std::uint32_t i = 3U; ok && (i < 5U); ++i) {
-        skip_separator(p, s.end);
-        ok   = (p < s.end) && ((*p == '0') || (*p == '1'));
-        v[i] = ok ? *p++ - '0' : 0;
+    const slice_type func = { s.begin, s.end - s.begin >= 4 ? s.begin + 4 : s.end };
+    if (parse::compare(func, "rgb(") == 0) {
+      const char* p = s.begin + 4;
+      std::uint32_t v = 0U;
+      for (std::uint32_t i = 0U; i < 3U; ++i) {
+        fix_type c;
+        if (i) {
+          parse::separator(p, s.end);
+        }
+        else {
+          parse::space(p, s.end);
+        }
+        if (!parse::number(p, s.end, c)) {
+          return false;
+        }
+        if ((p < s.end) && (*p == '%')) {
+          // 100% is 255
+          ++p;
+          c = fix_mul(c, 167117);
+        }
+        c = c < 0 ? 0 : (c > 255 * FIX_ONE ? 255 * FIX_ONE : c);
+        v = (v << 8U) | static_cast<std::uint32_t>((c + FIX_ONE / 2) >> 16U);
       }
-      skip_separator(p, s.end);
-      if (!ok || (numbers(p, s.end, v + 5, 2U) != 2U)) {
+      parse::space(p, s.end);
+      if ((p + 1 != s.end) || (*p != ')')) {
         return false;
       }
-      const fix_type ex = rel ? fix_add(x, v[5]) : v[5];
-      const fix_type ey = rel ? fix_add(y, v[6]) : v[6];
-      t.arc_to(x, y, v[0], v[1], angle(v[2]), v[3] != 0, v[4] != 0, ex, ey);
-      x = ex;
-      y = ey;
+      color = 0xFF000000U | v;
+      return true;
     }
-    else {
-      const std::uint32_t n = (c == 'M') || (c == 'L') || (c == 'T') ? 2U : ((c == 'H') || (c == 'V') ? 1U :
-                              ((c == 'C') ? 6U : ((c == 'S') || (c == 'Q') ? 4U : 0U)));
-      if ((n == 0U) || (numbers(p, s.end, v, n) != n)) {
+    // binary search of the keyword
+    std::uint32_t lo = 0U, hi = sizeof(KEYWORD) / sizeof(KEYWORD[0]);
+    while (lo < hi) {
+      const std::uint32_t mid = (lo + hi) / 2U;
+      const std::int32_t  c   = parse::compare(s, KEYWORD[mid].name);
+      if (c == 0) {
+        color = 0xFF000000U | KEYWORD[mid].color;
+        return true;
+      }
+      if (c < 0) {
+        hi = mid;
+      }
+      else {
+        lo = mid + 1U;
+      }
+    }
+    return false;
+  }
+
+
+  /**
+   * Parse a list of transformations and apply it to a matrix
+   * \param s Value: matrix(), translate(), scale(), rotate(), skewX() and skewY()
+   * \param m Matrix, not changed if the value is not valid
+   * \return True if the value is valid
+   */
+  static bool transform(slice_type s, matrix_type& m)
+  {
+    matrix_type t = m;
+    const char* p = s.begin;
+    for (;;) {
+      parse::separator(p, s.end);
+      if (p >= s.end) {
+        m = t;
+        return true;
+      }
+      slice_type name = { p, p };
+      while ((p < s.end) && (*p != '(') && !is_space(*p)) {
+        ++p;
+      }
+      name.end = p;
+      parse::space(p, s.end);
+      if ((p >= s.end) || (*p != '(')) {
         return false;
       }
-      if (rel) {
-        // relative to the actual point
-        for (std::uint32_t i = 0U; i < n; ++i) {
-          v[i] = fix_add(v[i], (c == 'V') || (i & 1U) ? y : x);
+      ++p;
+      fix_type v[6];
+      const std::uint32_t n = parse::numbers(p, s.end, v, 6U);
+      parse::space(p, s.end);
+      if ((p >= s.end) || (*p != ')')) {
+        return false;
+      }
+      ++p;
+      if (equal(name, "matrix") && (n == 6U)) {
+        matrix::multiply(t, v[0], v[1], v[2], v[3], 16, v[4], v[5]);
+      }
+      else if (equal(name, "translate") && ((n == 1U) || (n == 2U))) {
+        matrix::translate(t, v[0], n == 2U ? v[1] : 0);
+      }
+      else if (equal(name, "scale") && ((n == 1U) || (n == 2U))) {
+        matrix::scale(t, v[0], n == 2U ? v[1] : v[0]);
+      }
+      else if (equal(name, "rotate") && ((n == 1U) || (n == 3U))) {
+        // rotation around a point
+        if (n == 3U) {
+          matrix::translate(t, v[1], v[2]);
+        }
+        matrix::rotate(t, angle(v[0]));
+        if (n == 3U) {
+          matrix::translate(t, -v[1], -v[2]);
         }
       }
-      // the reflection of the last control point, if the last command was a curve of the same kind
-      const bool cubic = (last == 'C') || (last == 'S');
-      const bool quad  = (last == 'Q') || (last == 'T');
-      const fix_type rx = sat(2 * static_cast<std::int64_t>(x) - cx);
-      const fix_type ry = sat(2 * static_cast<std::int64_t>(y) - cy);
-      switch (c) {
-        case 'M' :
-          t.move_to(v[0], v[1]);
-          sx = x = v[0];
-          sy = y = v[1];
-          break;
-        case 'L' :
-          t.line_to(v[0], v[1]);
-          x = v[0];
-          y = v[1];
-          break;
-        case 'H' :
-          t.line_to(v[0], y);
-          x = v[0];
-          break;
-        case 'V' :
-          t.line_to(x, v[0]);
-          y = v[0];
-          break;
-        case 'C' :
-          t.cubic_to(v[0], v[1], v[2], v[3], v[4], v[5]);
-          cx = v[2];
-          cy = v[3];
-          x  = v[4];
-          y  = v[5];
-          break;
-        case 'S' :
-          t.cubic_to(cubic ? rx : x, cubic ? ry : y, v[0], v[1], v[2], v[3]);
-          cx = v[0];
-          cy = v[1];
-          x  = v[2];
-          y  = v[3];
-          break;
-        case 'Q' :
-          t.quad_to(v[0], v[1], v[2], v[3]);
-          cx = v[0];
-          cy = v[1];
-          x  = v[2];
-          y  = v[3];
-          break;
-        default :   // T
-          cx = quad ? rx : x;
-          cy = quad ? ry : y;
-          t.quad_to(cx, cy, v[0], v[1]);
-          x = v[0];
-          y = v[1];
-          break;
+      else if ((equal(name, "skewX") || equal(name, "skewY")) && (n == 1U)) {
+        matrix::skew(t, angle(v[0]), name.end[-1] == 'Y');
+      }
+      else {
+        return false;
       }
     }
-    last = c;
   }
-}
 
 
-/**
- * Parse a list of points and trace it as polyline
- * \param s List of points
- * \param t Tracer
- * \param close True to close the polyline to a polygon
- * \return True if the list is valid, an invalid list is traced up to the error
- */
-inline bool points(slice_type s, tracer& t, bool close)
-{
-  const char* p = s.begin;
-  fix_type v[2];
-  for (std::uint32_t n = 0U; ; n = 1U) {
-    skip_separator(p, s.end);
-    if (p >= s.end) {
-      break;
-    }
-    if (numbers(p, s.end, v, 2U) != 2U) {
-      return false;
-    }
-    if (n) {
-      t.line_to(v[0], v[1]);
-    }
-    else {
-      t.move_to(v[0], v[1]);
+  /**
+   * Parse path data and trace it
+   * \param s Path data
+   * \param t Tracer
+   * \return True if the path is valid, an invalid path is traced up to the error
+   */
+  static bool path(slice_type s, tracer& t)
+  {
+    const char* p = s.begin;
+    fix_type x = 0, y = 0;          // actual point
+    fix_type sx = 0, sy = 0;        // start of the subpath
+    fix_type cx = 0, cy = 0;        // last control point
+    char     cmd = 0, last = 0;
+    for (;;) {
+      parse::separator(p, s.end);
+      if (p >= s.end) {
+        return true;
+      }
+      if (((*p >= 'A') && (*p <= 'Z')) || ((*p >= 'a') && (*p <= 'z'))) {
+        cmd = *p++;
+      }
+      else if (cmd == 'M') {
+        // more coordinates behind a move are lines
+        cmd = 'L';
+      }
+      else if (cmd == 'm') {
+        cmd = 'l';
+      }
+      else if ((cmd == 0) || (cmd == 'Z') || (cmd == 'z')) {
+        return false;
+      }
+      if ((last == 0) && (cmd != 'M') && (cmd != 'm')) {
+        // a path begins with a move
+        return false;
+      }
+      const bool rel = cmd >= 'a';
+      const char c   = rel ? static_cast<char>(cmd - ('a' - 'A')) : cmd;
+      fix_type v[7];
+      if (c == 'Z') {
+        t.close();
+        x = sx;
+        y = sy;
+      }
+      else if (c == 'A') {
+        // the flags are single digits which need no separator
+        bool ok = parse::numbers(p, s.end, v, 3U) == 3U;
+        for (std::uint32_t i = 3U; ok && (i < 5U); ++i) {
+          parse::separator(p, s.end);
+          ok   = (p < s.end) && ((*p == '0') || (*p == '1'));
+          v[i] = ok ? *p++ - '0' : 0;
+        }
+        parse::separator(p, s.end);
+        if (!ok || (parse::numbers(p, s.end, v + 5, 2U) != 2U)) {
+          return false;
+        }
+        const fix_type ex = rel ? fix_add(x, v[5]) : v[5];
+        const fix_type ey = rel ? fix_add(y, v[6]) : v[6];
+        t.arc_to(x, y, v[0], v[1], angle(v[2]), v[3] != 0, v[4] != 0, ex, ey);
+        x = ex;
+        y = ey;
+      }
+      else {
+        const std::uint32_t n = (c == 'M') || (c == 'L') || (c == 'T') ? 2U : ((c == 'H') || (c == 'V') ? 1U :
+                                ((c == 'C') ? 6U : ((c == 'S') || (c == 'Q') ? 4U : 0U)));
+        if ((n == 0U) || (parse::numbers(p, s.end, v, n) != n)) {
+          return false;
+        }
+        if (rel) {
+          // relative to the actual point
+          for (std::uint32_t i = 0U; i < n; ++i) {
+            v[i] = fix_add(v[i], (c == 'V') || (i & 1U) ? y : x);
+          }
+        }
+        // the reflection of the last control point, if the last command was a curve of the same kind
+        const bool cubic = (last == 'C') || (last == 'S');
+        const bool quad  = (last == 'Q') || (last == 'T');
+        const fix_type rx = sat(2 * static_cast<std::int64_t>(x) - cx);
+        const fix_type ry = sat(2 * static_cast<std::int64_t>(y) - cy);
+        switch (c) {
+          case 'M' :
+            t.move_to(v[0], v[1]);
+            sx = x = v[0];
+            sy = y = v[1];
+            break;
+          case 'L' :
+            t.line_to(v[0], v[1]);
+            x = v[0];
+            y = v[1];
+            break;
+          case 'H' :
+            t.line_to(v[0], y);
+            x = v[0];
+            break;
+          case 'V' :
+            t.line_to(x, v[0]);
+            y = v[0];
+            break;
+          case 'C' :
+            t.cubic_to(v[0], v[1], v[2], v[3], v[4], v[5]);
+            cx = v[2];
+            cy = v[3];
+            x  = v[4];
+            y  = v[5];
+            break;
+          case 'S' :
+            t.cubic_to(cubic ? rx : x, cubic ? ry : y, v[0], v[1], v[2], v[3]);
+            cx = v[0];
+            cy = v[1];
+            x  = v[2];
+            y  = v[3];
+            break;
+          case 'Q' :
+            t.quad_to(v[0], v[1], v[2], v[3]);
+            cx = v[0];
+            cy = v[1];
+            x  = v[2];
+            y  = v[3];
+            break;
+          default :   // T
+            cx = quad ? rx : x;
+            cy = quad ? ry : y;
+            t.quad_to(cx, cy, v[0], v[1]);
+            x = v[0];
+            y = v[1];
+            break;
+        }
+      }
+      last = c;
     }
   }
-  if (close) {
-    t.close();
+
+
+  /**
+   * Parse a list of points and trace it as polyline
+   * \param s List of points
+   * \param t Tracer
+   * \param close True to close the polyline to a polygon
+   * \return True if the list is valid, an invalid list is traced up to the error
+   */
+  static bool points(slice_type s, tracer& t, bool close)
+  {
+    const char* p = s.begin;
+    fix_type v[2];
+    for (std::uint32_t n = 0U; ; n = 1U) {
+      parse::separator(p, s.end);
+      if (p >= s.end) {
+        break;
+      }
+      if (parse::numbers(p, s.end, v, 2U) != 2U) {
+        return false;
+      }
+      if (n) {
+        t.line_to(v[0], v[1]);
+      }
+      else {
+        t.move_to(v[0], v[1]);
+      }
+    }
+    if (close) {
+      t.close();
+    }
+    return true;
   }
-  return true;
-}
+};
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -3970,69 +3981,72 @@ typedef struct tag_name_type {
 } name_type;
 
 
-/**
- * Get the id of a name
- * \param s Name
- * \param table Table of names
- * \param count Number of names of the table
- * \return Id of the name, 0 if the name is not in the table
- */
-inline std::uint32_t lookup(const slice_type& s, const name_type* table, std::size_t count)
+struct names
 {
-  for (std::size_t i = 0U; i < count; ++i) {
-    if (equal(s, table[i].name)) {
-      return table[i].id;
+  /**
+   * Get the id of a name
+   * \param s Name
+   * \param table Table of names
+   * \param count Number of names of the table
+   * \return Id of the name, 0 if the name is not in the table
+   */
+  static std::uint32_t lookup(const slice_type& s, const name_type* table, std::size_t count)
+  {
+    for (std::size_t i = 0U; i < count; ++i) {
+      if (equal(s, table[i].name)) {
+        return table[i].id;
+      }
     }
+    return 0U;
   }
-  return 0U;
-}
 
 
-/**
- * Get the element of a tag name
- * \param name Tag name, the namespace prefix svg is accepted
- * \return Element, el_other if it is not known
- */
-inline std::uint32_t element(slice_type name)
-{
-  static const name_type NAME[] = {
-    { "path", el_path }, { "g", el_g }, { "rect", el_rect }, { "circle", el_circle }, { "use", el_use },
-    { "polygon", el_polygon }, { "line", el_line }, { "ellipse", el_ellipse }, { "polyline", el_polyline },
-    { "defs", el_defs }, { "stop", el_stop }, { "linearGradient", el_linear }, { "radialGradient", el_radial },
-    { "solidColor", el_solid }, { "svg", el_svg }, { "a", el_a }, { "switch", el_switch }
-  };
-  if ((name.end - name.begin > 4) && (name.begin[0] == 's') && (name.begin[1] == 'v') && (name.begin[2] == 'g') && (name.begin[3] == ':')) {
-    name.begin += 4;
+  /**
+   * Get the element of a tag name
+   * \param name Tag name, the namespace prefix svg is accepted
+   * \return Element, el_other if it is not known
+   */
+  static std::uint32_t element(slice_type name)
+  {
+    static const name_type NAME[] = {
+      { "path", el_path }, { "g", el_g }, { "rect", el_rect }, { "circle", el_circle }, { "use", el_use },
+      { "polygon", el_polygon }, { "line", el_line }, { "ellipse", el_ellipse }, { "polyline", el_polyline },
+      { "defs", el_defs }, { "stop", el_stop }, { "linearGradient", el_linear }, { "radialGradient", el_radial },
+      { "solidColor", el_solid }, { "svg", el_svg }, { "a", el_a }, { "switch", el_switch }
+    };
+    if ((name.end - name.begin > 4) && (name.begin[0] == 's') && (name.begin[1] == 'v') && (name.begin[2] == 'g') && (name.begin[3] == ':')) {
+      name.begin += 4;
+    }
+    return names::lookup(name, NAME, sizeof(NAME) / sizeof(NAME[0]));
   }
-  return lookup(name, NAME, sizeof(NAME) / sizeof(NAME[0]));
-}
 
 
-/**
- * Get the attribute or property of a name
- * \param name Name
- * \return Attribute, at_other if it is not known
- */
-inline std::uint32_t attribute(const slice_type& name)
-{
-  static const name_type NAME[] = {
-    { "d", at_d }, { "fill", at_fill }, { "stroke", at_stroke }, { "transform", at_transform }, { "x", at_x }, { "y", at_y },
-    { "width", at_width }, { "height", at_height }, { "stroke-width", at_stroke_width }, { "cx", at_cx }, { "cy", at_cy },
-    { "r", at_r }, { "points", at_points }, { "style", at_style }, { "x1", at_x1 }, { "y1", at_y1 }, { "x2", at_x2 },
-    { "y2", at_y2 }, { "rx", at_rx }, { "ry", at_ry }, { "xlink:href", at_href }, { "href", at_href }, { "opacity", at_opacity },
-    { "fill-rule", at_fill_rule }, { "fill-opacity", at_fill_opacity }, { "stroke-linecap", at_stroke_linecap },
-    { "stroke-linejoin", at_stroke_linejoin }, { "stroke-miterlimit", at_stroke_miterlimit },
-    { "stroke-dasharray", at_stroke_dasharray }, { "stroke-dashoffset", at_stroke_dashoffset },
-    { "stroke-opacity", at_stroke_opacity }, { "color", at_color }, { "display", at_display }, { "visibility", at_visibility },
-    { "vector-effect", at_vector_effect }, { "offset", at_offset }, { "stop-color", at_stop_color },
-    { "stop-opacity", at_stop_opacity }, { "gradientUnits", at_units }, { "solid-color", at_solid_color },
-    { "solid-opacity", at_solid_opacity }, { "viewBox", at_viewbox }, { "preserveAspectRatio", at_aspect },
-    { "viewport-fill", at_viewport_fill }, { "viewport-fill-opacity", at_viewport_fill_opacity },
-    { "requiredFeatures", at_features }, { "requiredExtensions", at_extensions }, { "requiredFormats", at_formats },
-    { "requiredFonts", at_fonts }, { "systemLanguage", at_language }
-  };
-  return lookup(name, NAME, sizeof(NAME) / sizeof(NAME[0]));
-}
+  /**
+   * Get the attribute or property of a name
+   * \param name Name
+   * \return Attribute, at_other if it is not known
+   */
+  static std::uint32_t attribute(const slice_type& name)
+  {
+    static const name_type NAME[] = {
+      { "d", at_d }, { "fill", at_fill }, { "stroke", at_stroke }, { "transform", at_transform }, { "x", at_x }, { "y", at_y },
+      { "width", at_width }, { "height", at_height }, { "stroke-width", at_stroke_width }, { "cx", at_cx }, { "cy", at_cy },
+      { "r", at_r }, { "points", at_points }, { "style", at_style }, { "x1", at_x1 }, { "y1", at_y1 }, { "x2", at_x2 },
+      { "y2", at_y2 }, { "rx", at_rx }, { "ry", at_ry }, { "xlink:href", at_href }, { "href", at_href }, { "opacity", at_opacity },
+      { "fill-rule", at_fill_rule }, { "fill-opacity", at_fill_opacity }, { "stroke-linecap", at_stroke_linecap },
+      { "stroke-linejoin", at_stroke_linejoin }, { "stroke-miterlimit", at_stroke_miterlimit },
+      { "stroke-dasharray", at_stroke_dasharray }, { "stroke-dashoffset", at_stroke_dashoffset },
+      { "stroke-opacity", at_stroke_opacity }, { "color", at_color }, { "display", at_display }, { "visibility", at_visibility },
+      { "vector-effect", at_vector_effect }, { "offset", at_offset }, { "stop-color", at_stop_color },
+      { "stop-opacity", at_stop_opacity }, { "gradientUnits", at_units }, { "solid-color", at_solid_color },
+      { "solid-opacity", at_solid_opacity }, { "viewBox", at_viewbox }, { "preserveAspectRatio", at_aspect },
+      { "viewport-fill", at_viewport_fill }, { "viewport-fill-opacity", at_viewport_fill_opacity },
+      { "requiredFeatures", at_features }, { "requiredExtensions", at_extensions }, { "requiredFormats", at_formats },
+      { "requiredFonts", at_fonts }, { "systemLanguage", at_language }
+    };
+    return names::lookup(name, NAME, sizeof(NAME) / sizeof(NAME[0]));
+  }
+};
 
 
 class document
@@ -4132,8 +4146,8 @@ class document
   {
     const char* p = s.begin;
     fix_type v;
-    skip_space(p, s.end);
-    if (!number(p, s.end, v)) {
+    parse::space(p, s.end);
+    if (!parse::number(p, s.end, v)) {
       return false;
     }
     value = ((p < s.end) && (*p == '%')) ? v / 100 : v;
@@ -4173,7 +4187,7 @@ class document
     if ((s.end - s.begin >= 4) && (s.begin[0] == 'u') && (s.begin[1] == 'r') && (s.begin[2] == 'l') && (s.begin[3] == '(')) {
       // reference to a paint server with an optional color, if the reference is not valid
       const char* q = s.begin + 4;
-      skip_space(q, s.end);
+      parse::space(q, s.end);
       q += ((q < s.end) && (*q == '#')) ? 1 : 0;
       p.ref.begin = q;
       while ((q < s.end) && (*q != ')')) {
@@ -4183,7 +4197,7 @@ class document
       p.ref     = trim(p.ref);
       s.begin   = q < s.end ? q + 1 : q;
       s         = trim(s);
-      p.color   = color(s, c) ? c : 0U;
+      p.color   = parse::color(s, c) ? c : 0U;
       current   = equal(s, "currentColor");
     }
     else if (equal(s, "none")) {
@@ -4195,7 +4209,7 @@ class document
       p.ref   = none;
       current = true;
     }
-    else if (color(s, c)) {
+    else if (parse::color(s, c)) {
       p.color = c;
       p.ref   = none;
       current = false;
@@ -4229,7 +4243,7 @@ class document
   {
     const char* p = s.begin;
     for (;;) {
-      skip_separator(p, s.end);
+      parse::separator(p, s.end);
       if (p >= s.end) {
         return false;
       }
@@ -4263,7 +4277,7 @@ class document
     const char* p = s.begin;
     bool any = false;
     for (;;) {
-      skip_space(p, s.end);
+      parse::space(p, s.end);
       if (p >= s.end) {
         return any;
       }
@@ -4309,7 +4323,7 @@ class document
         paint(st.stroke, st.stroke_current, s);
         break;
       case at_color :
-        (void)color(s, st.color);
+        (void)parse::color(s, st.color);
         break;
       case at_fill_rule :
         st.evenodd = equal(s, "evenodd") ? true : (equal(s, "nonzero") ? false : st.evenodd);
@@ -4406,7 +4420,7 @@ class document
         value.end = p;
       }
       p += p < s.end ? 1 : 0;
-      const std::uint32_t id = attribute(trim(name));
+      const std::uint32_t id = names::attribute(trim(name));
       if (id >= at_fill) {
         // only properties, no geometry
         render = property(st, parent, id, value) && render;
@@ -4455,7 +4469,7 @@ class document
     slice_type name, value;
     slice_type css = { nullptr, nullptr };
     while (x.attr(name, value)) {
-      const std::uint32_t id = attribute(name);
+      const std::uint32_t id = names::attribute(name);
       if (id == at_other) {
         continue;
       }
@@ -4474,7 +4488,7 @@ class document
         }
       }
       else if (id == at_transform) {
-        (void)transform(value, st.matrix);
+        (void)parse::transform(value, st.matrix);
       }
       else if (id == at_href) {
         if (href) {
@@ -4637,12 +4651,12 @@ class document
         --depth;
         continue;
       }
-      const bool stop = (depth == 1U) && (element(name) == el_stop);
+      const bool stop = (depth == 1U) && (names::element(name) == el_stop);
       // offset, stop-color, stop-opacity and color of the stop, attributes and style
       slice_type v[4] = { { nullptr, nullptr }, { nullptr, nullptr }, { nullptr, nullptr }, { nullptr, nullptr } };
       slice_type css  = { nullptr, nullptr };
       while (x.attr(name, value)) {
-        const std::uint32_t id = attribute(name);
+        const std::uint32_t id = names::attribute(name);
         if (id == at_style) {
           css = value;
         }
@@ -4670,7 +4684,7 @@ class document
           d.end = p;
         }
         p += p < css.end ? 1 : 0;
-        const std::uint32_t id = attribute(trim(n));
+        const std::uint32_t id = names::attribute(trim(n));
         if ((id == at_stop_color) || (id == at_stop_opacity) || (id == at_color)) {
           v[id == at_stop_color ? 1U : (id == at_stop_opacity ? 2U : 3U)] = trim(d);
         }
@@ -4691,10 +4705,10 @@ class document
         c = ctx.stop;
       }
       else if (equal(v[1], "currentColor")) {
-        c = color(v[3], c) ? c : ctx.color;
+        c = parse::color(v[3], c) ? c : ctx.color;
       }
       else {
-        (void)color(v[1], c);
+        (void)parse::color(v[1], c);
       }
       if (equal(v[2], "inherit")) {
         a = ctx.opacity;
@@ -4746,7 +4760,7 @@ class document
     const char* start = x.tag();
     slice_type name, value;
     while (x.attr(name, value)) {
-      const std::uint32_t id = attribute(name);
+      const std::uint32_t id = names::attribute(name);
       if (radial ? ((id >= at_cx) && (id <= at_r)) : ((id >= at_x1) && (id <= at_y2))) {
         (void)scalar(value, v[id - (radial ? at_cx : at_x1)]);
       }
@@ -4790,18 +4804,18 @@ class document
       if (v[2] <= 0) {
         return paint_.visible();
       }
-      e = matrix_vector(st.matrix, fix_mul(v[2], b[2]), 0);
-      f = matrix_vector(st.matrix, 0, fix_mul(v[2], b[3]));
+      e = matrix::vector(st.matrix, fix_mul(v[2], b[2]), 0);
+      f = matrix::vector(st.matrix, 0, fix_mul(v[2], b[3]));
     }
     else {
       // the gradient vector and its normal
       const fix_type dx = fix_sub(v[2], v[0]);
       const fix_type dy = fix_sub(v[3], v[1]);
-      e = matrix_vector(st.matrix, fix_mul(dx, b[2]), fix_mul(dy, b[3]));
-      f = matrix_vector(st.matrix, fix_mul(-dy, b[2]), fix_mul(dx, b[3]));
+      e = matrix::vector(st.matrix, fix_mul(dx, b[2]), fix_mul(dy, b[3]));
+      f = matrix::vector(st.matrix, fix_mul(-dy, b[2]), fix_mul(dx, b[3]));
     }
     // a gradient without an area is the last color
-    (void)paint_.gradient(lut_, opacity, radial, matrix_map(st.matrix, ox, oy), e, f);
+    (void)paint_.gradient(lut_, opacity, radial, matrix::map(st.matrix, ox, oy), e, f);
     return paint_.visible();
   }
 
@@ -4849,13 +4863,13 @@ class document
         slice_type name, value;
         x.set(pos, end_);
         (void)x.next(name);
-        const std::uint32_t kind = element(name);
+        const std::uint32_t kind = names::element(name);
         if (kind == el_solid) {
           // solid color: a paint server with one color
           std::uint8_t a = 255U;
           c = 0xFF000000U;
           while (x.attr(name, value)) {
-            const std::uint32_t id = attribute(name);
+            const std::uint32_t id = names::attribute(name);
             if (id == at_solid_color) {
               if (equal(trim(value), "currentColor")) {
                 server_type ctx;
@@ -4863,7 +4877,7 @@ class document
                 c = ctx.color;
               }
               else {
-                (void)color(value, c);
+                (void)parse::color(value, c);
               }
             }
             else if (id == at_solid_opacity) {
@@ -4929,13 +4943,13 @@ class document
       ctx.stop    = 0xFF000000U;
       ctx.opacity = 255U;
       while (x.attr(name, value)) {
-        const std::uint32_t id = attribute(name);
+        const std::uint32_t id = names::attribute(name);
         value = trim(value);
         if (id == at_color) {
-          (void)color(value, ctx.color);
+          (void)parse::color(value, ctx.color);
         }
         else if (id == at_stop_color) {
-          ctx.stop = equal(value, "inherit") ? parent.stop : (color(value, ctx.stop) ? ctx.stop : ctx.stop);
+          ctx.stop = equal(value, "inherit") ? parent.stop : (parse::color(value, ctx.stop) ? ctx.stop : ctx.stop);
         }
         else if (id == at_stop_opacity) {
           ctx.opacity = parent.opacity;
@@ -4991,10 +5005,10 @@ class document
         tr_.line_to(v[2], v[3]);
         break;
       case el_path :
-        (void)path(sh.data, tr_);
+        (void)parse::path(sh.data, tr_);
         break;
       default :
-        (void)points(sh.data, tr_, sh.kind == el_polygon);
+        (void)parse::points(sh.data, tr_, sh.kind == el_polygon);
         break;
     }
   }
@@ -5043,8 +5057,8 @@ class document
     if ((sh.kind != el_rect) || (sh.given & 0x30U) || (m.b != 0) || (m.c != 0)) {
       return false;
     }
-    const point_type p = matrix_map(m, sh.v[0], sh.v[1]);
-    const point_type q = matrix_map(m, fix_add(sh.v[0], sh.v[2]), fix_add(sh.v[1], sh.v[3]));
+    const point_type p = matrix::map(m, sh.v[0], sh.v[1]);
+    const point_type q = matrix::map(m, fix_add(sh.v[0], sh.v[2]), fix_add(sh.v[1], sh.v[3]));
     if ((p.x | p.y | q.x | q.y) & 63) {
       return false;
     }
@@ -5083,7 +5097,7 @@ class document
     }
     if (stroke) {
       // a native outline is one pixel wide and solid
-      const point_type w = matrix_vector(m, stroke->width, stroke->width);
+      const point_type w = matrix::vector(m, stroke->width, stroke->width);
       const std::int32_t width = stroke->fixed ? stroke->width >> 10U : (abs32(w.x) > abs32(w.y) ? abs32(w.x) : abs32(w.y));
       if (stroke->dashes || (width > 96)) {
         return false;
@@ -5092,8 +5106,8 @@ class document
     std::int32_t clip[4];
     ras_.window(clip);
     if ((sh.kind == el_line) && stroke) {
-      const point_type p = matrix_map(m, v[0], v[1]);
-      const point_type q = matrix_map(m, v[2], v[3]);
+      const point_type p = matrix::map(m, v[0], v[1]);
+      const point_type q = matrix::map(m, v[2], v[3]);
       // native shapes are not clipped
       if ((p.x < clip[0]) || (p.x >= clip[2]) || (p.y < clip[1]) || (p.y >= clip[3]) ||
           (q.x < clip[0]) || (q.x >= clip[2]) || (q.y < clip[1]) || (q.y >= clip[3])) {
@@ -5106,9 +5120,9 @@ class document
     // a circle stays a circle with a rotation and a uniform scale only
     if (circle && (((m.a == m.d) && (m.b == -m.c)) || ((m.a == -m.d) && (m.b == m.c)))) {
       const fix_type   r = sh.kind == el_circle ? v[2] : v[4];
-      const point_type c = matrix_map(m, v[0], v[1]);
-      const point_type e = matrix_vector(m, r, 0);
-      const std::int32_t radius = static_cast<std::int32_t>(isqrt64(static_cast<std::uint64_t>(static_cast<std::int64_t>(e.x) * e.x + static_cast<std::int64_t>(e.y) * e.y)));
+      const point_type c = matrix::map(m, v[0], v[1]);
+      const point_type e = matrix::vector(m, r, 0);
+      const std::int32_t radius = static_cast<std::int32_t>(math::isqrt64(static_cast<std::uint64_t>(static_cast<std::int64_t>(e.x) * e.x + static_cast<std::int64_t>(e.y) * e.y)));
       if ((c.x - radius < clip[0]) || (c.x + radius >= clip[2]) || (c.y - radius < clip[1]) || (c.y + radius >= clip[3]) || (radius >= 65535 * 64)) {
         return false;
       }
@@ -5131,11 +5145,11 @@ class document
     const char* p = s.begin;
     fix_type v[2];
     for (;;) {
-      skip_separator(p, s.end);
+      parse::separator(p, s.end);
       if (p >= s.end) {
         return true;
       }
-      if (numbers(p, s.end, v, 2U) != 2U) {
+      if (parse::numbers(p, s.end, v, 2U) != 2U) {
         return false;
       }
     }
@@ -5151,7 +5165,7 @@ class document
   {
     const fix_type* v = sh.v;
     // shapes without a size are not rendered
-    if (st.hidden || (matrix_det(st.matrix) == 0) ||
+    if (st.hidden || (matrix::det(st.matrix) == 0) ||
         ((sh.kind == el_rect) && ((v[2] <= 0) || (v[3] <= 0))) || ((sh.kind == el_circle) && (v[2] <= 0)) ||
         ((sh.kind == el_ellipse) && ((v[4] <= 0) || (v[5] <= 0)))) {
       return;
@@ -5178,9 +5192,9 @@ class document
       if (st.dash.begin < st.dash.end) {
         fix_type more;
         const char* p = st.dash.begin;
-        s.dashes = static_cast<std::uint8_t>(numbers(p, st.dash.end, s.dash, SVG_CFG_MAX_DASHES));
-        skip_separator(p, st.dash.end);
-        if (number(p, st.dash.end, more)) {
+        s.dashes = static_cast<std::uint8_t>(parse::numbers(p, st.dash.end, s.dash, SVG_CFG_MAX_DASHES));
+        parse::separator(p, st.dash.end);
+        if (parse::number(p, st.dash.end, more)) {
           // too many values
           result_ |= limit_dash;
           s.dashes = 0U;
@@ -5245,7 +5259,7 @@ class document
           pop();
           done();
         }
-        else if (element(name) == el_svg) {
+        else if (names::element(name) == el_svg) {
           // end of the root element, other end tags without a start tag are ignored
           break;
         }
@@ -5255,7 +5269,7 @@ class document
         result_ |= aborted;
         break;
       }
-      const std::uint32_t kind = element(name);
+      const std::uint32_t kind = names::element(name);
       if (top_->select && top_->chosen) {
         // a switch renders one child only
         x_.skip();
@@ -5340,7 +5354,7 @@ class document
       usable = st[i].element != target;
     }
     if (usable) {
-      matrix_translate(st->matrix, sh.v[0], sh.v[1]);
+      matrix::translate(st->matrix, sh.v[0], sh.v[1]);
       st->resume = x_.tell();
       x_.seek(target);
       return;
@@ -5427,12 +5441,12 @@ public:
     work_.set(0xFFFFFFFFU);
     x_.set(doc_, end_);
     slice_type name, value;
-    if ((x_.next(name) != xml::tag_open) || (element(name) != el_svg)) {
+    if ((x_.next(name) != xml::tag_open) || (names::element(name) != el_svg)) {
       result_ |= no_document;
       return false;
     }
     // initial values of the properties
-    matrix_identity(root_.matrix);
+    matrix::identity(root_.matrix);
     root_.fill.color     = 0xFF000000U;
     root_.fill.ref.begin = root_.fill.ref.end = nullptr;
     root_.stroke         = root_.fill;
@@ -5453,12 +5467,12 @@ public:
     bool render = true;
     slice_type css = { nullptr, nullptr };
     while (x_.attr(name, value)) {
-      const std::uint32_t id = attribute(name);
+      const std::uint32_t id = names::attribute(name);
       const char* p = value.begin;
       fix_type    v;
       bool        percent = false;
       if ((id == at_width) || (id == at_height)) {
-        if (length(p, value.end, v, percent)) {
+        if (parse::length(p, value.end, v, percent)) {
           // a size which is not positive disables the rendering, a percentage is no size
           render = render && (v > 0);
           if (!percent && (v > 0)) {
@@ -5467,13 +5481,13 @@ public:
         }
       }
       else if (id == at_viewbox) {
-        has_box_ = (numbers(p, value.end, box_, 4U) == 4U) && (box_[2] > 0) && (box_[3] > 0);
+        has_box_ = (parse::numbers(p, value.end, box_, 4U) == 4U) && (box_[2] > 0) && (box_[3] > 0);
       }
       else if (id == at_aspect) {
         aspect(trim(value));
       }
       else if (id == at_viewport_fill) {
-        back_ = color(value, back_) ? back_ : 0U;
+        back_ = parse::color(value, back_) ? back_ : 0U;
       }
       else if (id == at_viewport_fill_opacity) {
         alpha(value, back_opacity);
@@ -5524,10 +5538,10 @@ public:
         result_ |= no_document;
         return;
       }
-      matrix_identity(root_.matrix);
+      matrix::identity(root_.matrix);
       root_.matrix.e = x * 64;
       root_.matrix.f = y * 64;
-      matrix_multiply(root_.matrix, s, 0, 0, s, 16, 0, 0);
+      matrix::multiply(root_.matrix, s, 0, 0, s, 16, 0, 0);
       view_ = *clip;
       draw(clip);
       return;
@@ -5585,7 +5599,7 @@ private:
     const char* p = s.begin;
     if ((s.end - p > 5) && (p[0] == 'd') && (p[1] == 'e') && (p[2] == 'f') && (p[3] == 'e') && (p[4] == 'r')) {
       p += 5;
-      skip_space(p, s.end);
+      parse::space(p, s.end);
     }
     const slice_type none = { p, s.end - p >= 4 ? p + 4 : s.end };
     stretch_ = equal(none, "none");
@@ -5616,7 +5630,7 @@ private:
     view_.top    = static_cast<std::int16_t>(y >> 6U);
     view_.right  = static_cast<std::int16_t>(sat16(((x + w + 32) >> 6U)));
     view_.bottom = static_cast<std::int16_t>(sat16(((y + h + 32) >> 6U)));
-    matrix_identity(root_.matrix);
+    matrix::identity(root_.matrix);
     root_.matrix.e = static_cast<std::int32_t>(x);
     root_.matrix.f = static_cast<std::int32_t>(y);
     // without a viewBox the size of the document is fitted, if it has one
@@ -5624,7 +5638,7 @@ private:
     const fix_type bh = has_box_ ? box_[3] : height_;
     if (!has_box_ && (scale || (bw <= 0) || (bh <= 0))) {
       if (scale) {
-        matrix_multiply(root_.matrix, scale, 0, 0, scale, 16, 0, 0);
+        matrix::multiply(root_.matrix, scale, 0, 0, scale, 16, 0, 0);
       }
       return;
     }
@@ -5636,14 +5650,14 @@ private:
     }
     const std::uint32_t n     = bits(static_cast<std::uint64_t>(sx > sy ? sx : sy));
     const std::uint32_t shift = n > 30U ? n - 30U : 0U;
-    matrix_multiply(root_.matrix, static_cast<std::int32_t>(sx >> shift), 0, 0, static_cast<std::int32_t>(sy >> shift),
+    matrix::multiply(root_.matrix, static_cast<std::int32_t>(sx >> shift), 0, 0, static_cast<std::int32_t>(sy >> shift),
                     shift > 30U ? 0 : static_cast<std::int32_t>(30U - shift), 0, 0);
     // align the scaled box in the viewport
-    const point_type size = matrix_vector(root_.matrix, bw, bh);
+    const point_type size = matrix::vector(root_.matrix, bw, bh);
     root_.matrix.e = sat(root_.matrix.e + ((w - size.x) * align_x_) / 2);
     root_.matrix.f = sat(root_.matrix.f + ((h - size.y) * align_y_) / 2);
     if (has_box_) {
-      matrix_translate(root_.matrix, -box_[0], -box_[1]);
+      matrix::translate(root_.matrix, -box_[0], -box_[1]);
     }
   }
 
