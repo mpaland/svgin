@@ -104,7 +104,8 @@ TEST_CASE("bits, isqrt and muldiv", "[fixed]")
   CHECK(isqrt64(1000000ULL * 1000000ULL) == 1000000U);
   CHECK(isqrt64(0xFFFFFFFFFFFFFFFFULL) == 0xFFFFFFFFU);
   for (int i = 0; i < 10000; ++i) {
-    const std::uint64_t v = ((static_cast<std::uint64_t>(rnd.next()) << 32U) | rnd.next()) >> (rnd.next() % 40U);
+    const std::uint32_t w[3] = { rnd.next(), rnd.next(), rnd.next() % 40U };
+    const std::uint64_t v = ((static_cast<std::uint64_t>(w[0]) << 32U) | w[1]) >> w[2];
     const std::uint64_t r = isqrt64(v);
     // one too low at most
     CHECK(r * r <= v);

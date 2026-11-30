@@ -118,9 +118,14 @@ double area(const contour_type& c)
 }
 
 
-// random convex polygon inside of a box
-contour_type random_polygon(test::random& rnd, int vertices, double cx, double cy, double radius)
+// random star shaped polygon: number of vertices, center and radius out of the given ranges.
+// All random values are taken in a defined order, so the shapes are the same with every compiler
+contour_type random_polygon(test::random& rnd, int vmin, int vmax, int cmin, int cmax, int rmin, int rmax)
 {
+  const int    vertices = rnd.range(vmin, vmax);
+  const double cx       = rnd.range(cmin, cmax);
+  const double cy       = rnd.range(cmin, cmax);
+  const double radius   = rnd.range(rmin, rmax);
   contour_type c;
   for (int i = 0; i < vertices; ++i) {
     const double a = (i + rnd.range(0, 60) / 100.0) * 2.0 * 3.14159265358979 / vertices;
@@ -128,6 +133,16 @@ contour_type random_polygon(test::random& rnd, int vertices, double cx, double c
     c.push_back(pt(cx + std::cos(a) * r, cy + std::sin(a) * r));
   }
   return c;
+}
+
+
+// random point in 1/64 pixel
+point_type random_point(test::random& rnd, int lo, int hi)
+{
+  const std::int32_t x = rnd.range(lo, hi);
+  const std::int32_t y = rnd.range(lo, hi);
+  const point_type p = { x, y };
+  return p;
 }
 
 } // namespace
@@ -176,7 +191,7 @@ TEST_CASE("coverage is the area of the shape", "[raster]")
   test::random rnd(1U);
   for (int n = 0; n < 200; ++n) {
     test::canvas cv(64, 64);
-    const contour_type c = random_polygon(rnd, rnd.range(3, 12), 32.0, 32.0, rnd.range(2, 30));
+    const contour_type c = random_polygon(rnd, 3, 12, 32, 32, 2, 30);
     (void)fill(cv, shape_type(1U, c), 65536U);
     const double covered = static_cast<double>(cv.alpha_sum()) / 255.0;
     const double expected = std::fabs(area(c));
@@ -197,8 +212,8 @@ TEST_CASE("an edge and its reverse cancel", "[raster]")
     for (int i = 0; i < 6; ++i) {
       // a contour of two points is an edge and its reverse
       contour_type c;
-      c.push_back(pt(rnd.range(-640, 3700) / 64.0, rnd.range(-640, 3700) / 64.0));
-      c.push_back(pt(rnd.range(-640, 3700) / 64.0, rnd.range(-640, 3700) / 64.0));
+      c.push_back(random_point(rnd, -640, 3700));
+      c.push_back(random_point(rnd, -640, 3700));
       shape.push_back(c);
     }
     (void)fill(cv, shape, 8192U);
@@ -213,7 +228,7 @@ TEST_CASE("nothing is painted outside of the shape", "[raster]")
   test::random rnd(3U);
   for (int n = 0; n < 300; ++n) {
     test::canvas cv(64, 64);
-    const contour_type c = random_polygon(rnd, rnd.range(3, 9), rnd.range(10, 54), rnd.range(10, 54), rnd.range(1, 30));
+    const contour_type c = random_polygon(rnd, 3, 9, 10, 54, 1, 30);
     (void)fill(cv, shape_type(1U, c), 65536U);
     std::int32_t x0 = 0x7FFFFFFF, y0 = 0x7FFFFFFF, x1 = -0x7FFFFFFF, y1 = -0x7FFFFFFF;
     for (std::size_t i = 0U; i < c.size(); ++i) {
@@ -307,7 +322,7 @@ TEST_CASE("the result does not depend on the memory size", "[raster]")
     shape_type shape;
     const int contours = rnd.range(1, 4);
     for (int i = 0; i < contours; ++i) {
-      shape.push_back(random_polygon(rnd, rnd.range(3, 24), rnd.range(20, 76), rnd.range(20, 76), rnd.range(2, 44)));
+      shape.push_back(random_polygon(rnd, 3, 24, 20, 76, 2, 44));
     }
     const bool evenodd = (n & 1) != 0;
     test::canvas reference(96, 96);
@@ -352,7 +367,7 @@ TEST_CASE("clipping", "[raster]")
   for (int n = 0; n < 200; ++n) {
     // a shape which exceeds the canvas to all sides, compared with the cut of the unclipped shape
     shape_type shape;
-    shape.push_back(random_polygon(rnd, rnd.range(3, 16), rnd.range(0, 64), rnd.range(0, 64), rnd.range(10, 90)));
+    shape.push_back(random_polygon(rnd, 3, 16, 0, 64, 10, 90));
     const bool evenodd = (n & 1) != 0;
     const svg::rect_type clip = { static_cast<std::int16_t>(rnd.range(0, 30)),  static_cast<std::int16_t>(rnd.range(0, 30)),
                                   static_cast<std::int16_t>(rnd.range(34, 64)), static_cast<std::int16_t>(rnd.range(34, 64)) };
@@ -391,7 +406,7 @@ TEST_CASE("clipped shapes with any memory size", "[raster]")
   test::random rnd(6U);
   for (int n = 0; n < 40; ++n) {
     shape_type shape;
-    shape.push_back(random_polygon(rnd, rnd.range(3, 30), rnd.range(-20, 84), rnd.range(-20, 84), rnd.range(10, 120)));
+    shape.push_back(random_polygon(rnd, 3, 30, -20, 84, 10, 120));
     test::canvas reference(64, 64);
     (void)fill(reference, shape, 1U << 20U);
     // a row of the 64 pixel wide clip needs 66 cells
@@ -461,7 +476,7 @@ TEST_CASE("output functions", "[raster]")
   test::random rnd(7U);
   for (int n = 0; n < 50; ++n) {
     shape_type shape;
-    shape.push_back(random_polygon(rnd, rnd.range(3, 12), 32, 32, rnd.range(4, 40)));
+    shape.push_back(random_polygon(rnd, 3, 12, 32, 32, 8, 40));
     test::canvas        fallback(64, 64);
     test::canvas_native native(64, 64);
     (void)fill(fallback, shape, 8192U);

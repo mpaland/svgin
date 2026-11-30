@@ -298,14 +298,18 @@ TEST_CASE("extreme values", "[matrix]")
   for (int n = 0; n < 2000; ++n) {
     matrix_identity(m);
     for (int i = rnd.range(1, 8); i; --i) {
-      matrix_multiply(m, static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2,
-                      static_cast<std::int32_t>(rnd.next()) / 2, rnd.range(0, 30), static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2);
+      // a list is initialized in a defined order
+      const std::int32_t v[7] = { static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2,
+                                  static_cast<std::int32_t>(rnd.next()) / 2, rnd.range(0, 30), static_cast<std::int32_t>(rnd.next()) / 2,
+                                  static_cast<std::int32_t>(rnd.next()) / 2 };
+      matrix_multiply(m, v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
       CHECK(m.shift >= 0);
       CHECK(m.shift <= 52);
       CHECK(abs32(m.a) <= UNIT);
       CHECK(abs32(m.d) <= UNIT);
     }
-    p = matrix_map(m, static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2);
+    const fix_type q[2] = { static_cast<std::int32_t>(rnd.next()) / 2, static_cast<std::int32_t>(rnd.next()) / 2 };
+    p = matrix_map(m, q[0], q[1]);
     CHECK(abs32(p.x) <= DEVICE_MAX);
     CHECK(abs32(p.y) <= DEVICE_MAX);
   }
