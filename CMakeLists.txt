@@ -59,6 +59,7 @@ if(SVG_BUILD_TESTS)
   set(SVG_TEST_SOURCES
     test/test_common.cpp
     test/test_fixed.cpp
+    test/test_raster.cpp
   )
 
   # the Catch main() is compiled only once and without our warning flags
