@@ -1,0 +1,9 @@
+# normalize line endings (LF in repository and working tree)
+* text=auto eol=lf
+
+# mark the vendored test framework and the stb image headers as third party code
+test/catch.hpp linguist-vendored
+test/stb_*.h linguist-vendored
+
+# images are binary files
+*.png binary

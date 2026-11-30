@@ -1,0 +1,6 @@
+# build output
+build*/
+
+# downloaded W3C test suite and its render output
+test/w3c/suite/
+test/w3c/out/
