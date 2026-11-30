@@ -1860,7 +1860,8 @@ class tracer
     // 15 bit are the resolution of the normal, the square root is done in 32 bit
     const std::int32_t  vx = static_cast<std::int32_t>(b > 15 ? dx >> static_cast<std::uint32_t>(b - 15) : shl(dx, static_cast<std::uint32_t>(15 - b)));
     const std::int32_t  vy = static_cast<std::int32_t>(b > 15 ? dy >> static_cast<std::uint32_t>(b - 15) : shl(dy, static_cast<std::uint32_t>(15 - b)));
-    const std::int32_t  l  = static_cast<std::int32_t>(isqrt(static_cast<std::uint32_t>(vx * vx + vy * vy)));
+    // the components are down to -32768, so the sum of the squares needs all 32 bit
+    const std::int32_t  l  = static_cast<std::int32_t>(isqrt(static_cast<std::uint32_t>(vx * vx) + static_cast<std::uint32_t>(vy * vy)));
     n.x = (-vy * 16384) / l;
     n.y = ( vx * 16384) / l;
     const std::int32_t s = b - 15 - static_cast<std::int32_t>(scale);
@@ -4622,7 +4623,7 @@ class document
     fix_type   offset = 0;          // offset of the last stop
     color_type prev   = 0U;         // color of the last stop
     std::uint32_t i   = 0U;         // next color of the table
-    server_type ctx;                // inherited properties, read only if a stop needs them
+    server_type ctx = { 0xFF000000U, 0xFF000000U, 255U };     // inherited properties, read only if a stop needs them
     bool known = false;
     lut_stops_ = 0U;
     slice_type name, value;
@@ -5049,11 +5050,16 @@ class document
     }
     std::int32_t clip[4];
     ras_.window(clip);
-    const std::int32_t l = p.x < q.x ? p.x : q.x, r = p.x < q.x ? q.x : p.x;
-    const std::int32_t t = p.y < q.y ? p.y : q.y, b = p.y < q.y ? q.y : p.y;
-    const rect_type area = { static_cast<std::int16_t>((l > clip[0] ? l : clip[0]) / 64), static_cast<std::int16_t>((t > clip[1] ? t : clip[1]) / 64),
-                             static_cast<std::int16_t>((r < clip[2] ? r : clip[2]) / 64), static_cast<std::int16_t>((b < clip[3] ? b : clip[3]) / 64) };
-    if ((area.right > area.left) && (area.bottom > area.top)) {
+    // the box is clipped in device space, the pixel coordinates of the clipped box are inside of the clipping
+    std::int32_t l = p.x < q.x ? p.x : q.x, r = p.x < q.x ? q.x : p.x;
+    std::int32_t t = p.y < q.y ? p.y : q.y, b = p.y < q.y ? q.y : p.y;
+    l = l > clip[0] ? l : clip[0];
+    t = t > clip[1] ? t : clip[1];
+    r = r < clip[2] ? r : clip[2];
+    b = b < clip[3] ? b : clip[3];
+    if ((r > l) && (b > t)) {
+      const rect_type area = { static_cast<std::int16_t>(l / 64), static_cast<std::int16_t>(t / 64),
+                               static_cast<std::int16_t>(r / 64), static_cast<std::int16_t>(b / 64) };
       (void)work_.spend(static_cast<std::uint32_t>(area.right - area.left) * static_cast<std::uint32_t>(area.bottom - area.top));
       paint_.box(area);
     }

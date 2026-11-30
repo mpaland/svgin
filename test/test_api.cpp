@@ -685,6 +685,19 @@ TEST_CASE("boxes", "[api]")
   CHECK(raster.alpha(4, 8) == 127U);
   CHECK(raster.alpha(10, 30) == 63U);
 
+  // boxes far outside of the clipping at a huge scale: nothing is drawn, the coordinates stay inside of 16 bit
+  const std::string far_away = "<svg width='100' height='100'><rect x='30000' y='1' width='10' height='10' fill='red'/>"
+                               "<rect x='-30000' y='-30000' width='10' height='10' fill='red'/><rect x='1' y='30000' width='1' height='1' fill='red'/></svg>";
+  static const svg::scale_type scales[] = { 65536U, 1U << 22U, 1U << 26U, 0x7FFFFFFFU, 0xFFFFFFFFU };
+  for (std::size_t i = 0U; i < sizeof(scales) / sizeof(scales[0]); ++i) {
+    test::canvas_native far(64, 64);
+    const svg::rect_type clip = { 0, 0, 64, 64 };
+    CHECK(draw_at(far, far_away, -16, 3, scales[i], &clip) == svg::complete);
+    CHECK(far.outside == 0U);
+    CHECK(far.boxes == 0U);
+    CHECK(far.pixels + far.spans == 0U);
+  }
+
   // a box is the same as the rasterized rectangle: shifted by a quarter pixel and back
   const std::string shifted = svg_doc(64, 64, "<g transform='translate(0.25,0)'><rect x='3.75' y='4' width='20' height='10' fill='red'/></g>");
   const std::string direct  = svg_doc(64, 64, "<rect x='4' y='4' width='20' height='10' fill='red'/>");

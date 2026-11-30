@@ -693,6 +693,30 @@ TEST_CASE("dashes outside of the clip", "[stroke][dash]")
 #endif  // SVG_SUPPORT_DASH
 
 
+TEST_CASE("directions at the limits of the normal", "[stroke]")
+{
+  // the components of a direction are scaled to 16 bit: down to -32768 for both of them
+  matrix_type m;
+  matrix_identity(m);
+  static const std::int32_t ends[] = { 1, 0, 2, 3, 0x7FFF, 0xFFFF, 0x10001 };
+  for (std::size_t i = 0U; i < sizeof(ends) / sizeof(ends[0]); ++i) {
+    const std::int32_t e = ends[i];
+    test::canvas cv(64, 64);
+    stroke(cv, m, pen(4, cap_round, join_round), [e](tracer& t) {
+      t.move_to(1048576 + e, 1048576 + e);
+      t.line_to(e, e);
+      t.line_to(1048576 + e, e);
+      t.line_to(e, 1048576 + e);
+      t.line_to(2097151 + e, 2097151 + e);
+      t.close();
+    });
+    CAPTURE(e);
+    CHECK(cv.outside == 0U);
+    CHECK(cv.alpha(8, 8) == 255U);
+  }
+}
+
+
 TEST_CASE("strokes with any memory size", "[stroke]")
 {
   const geometry_type shape = [](tracer& t) {
