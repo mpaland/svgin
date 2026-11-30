@@ -1,0 +1,498 @@
+# W3C SVG Tiny 1.2 test suite (beta 3, 2008-09-12): classification, CRC of the rendering and limit of the difference
+# <name> <class> <crc> <limit> [note], see test_w3c.cpp
+animate-elem-02-t robust 242BA23A - animation
+animate-elem-03-t robust 9D955536 - animation
+animate-elem-04-t robust 294AD23F - animation
+animate-elem-05-t robust D27D7778 - animation
+animate-elem-06-t robust 423EDE6D - animation
+animate-elem-07-t robust 423EDE6D - animation
+animate-elem-08-t robust 93CB4424 - animation
+animate-elem-09-t robust 2A93D12C - animation
+animate-elem-10-t robust 2A93D12C - animation
+animate-elem-11-t robust 8A12DCCD - animation
+animate-elem-12-t robust 2A93D12C - animation
+animate-elem-13-t robust FC505C7E - animation
+animate-elem-14-t robust 9F295A57 - animation
+animate-elem-15-t robust 9F295A57 - animation
+animate-elem-17-t robust 9F295A57 - animation
+animate-elem-19-t robust 9F295A57 - animation
+animate-elem-20-t robust DBA6E837 - animation
+animate-elem-201-t robust 18FE888E - animation
+animate-elem-202-t robust FFBAD3FF - animation
+animate-elem-203-t robust DE29D6D3 - animation
+animate-elem-205-t robust A4810B91 - animation
+animate-elem-206-t robust 19340456 - animation
+animate-elem-207-t robust B3C93F9F - animation
+animate-elem-209-t robust 760ED7FA - animation
+animate-elem-21-t robust DBA6E837 - animation
+animate-elem-210-t robust 643FB7A1 - animation
+animate-elem-211-t robust 0C23C220 - animation
+animate-elem-212-t robust E74701A2 - animation
+animate-elem-213-t robust E74701A2 - animation
+animate-elem-214-t robust 9CA7FF59 - animation
+animate-elem-215-t robust A9F2BD44 - animation
+animate-elem-216-t robust A87A7EF1 - animation
+animate-elem-217-t robust 23369565 - animation
+animate-elem-218-t robust 773EE0DA - animation
+animate-elem-219-t robust F2683B04 - animation
+animate-elem-22-t robust 15BBE9D6 - animation
+animate-elem-221-t robust 38A87E91 - animation
+animate-elem-222-t robust 74A1E8EF - animation
+animate-elem-225-t robust C00B2B6E - animation
+animate-elem-226-t robust 28553972 - animation
+animate-elem-227-t robust 7E830FA4 - animation
+animate-elem-23-t robust 4134A5F2 - animation
+animate-elem-24-t robust 9D955536 - animation
+animate-elem-25-t robust 8E66EAE9 - animation
+animate-elem-26-t robust 20009DBE - animation
+animate-elem-27-t robust 19D9B40B - animation
+animate-elem-28-t robust B9F02EE8 - animation
+animate-elem-29-t robust 9D2861C0 - animation
+animate-elem-30-t robust D2F38EFE - animation
+animate-elem-31-t robust C1EC8D14 - animation
+animate-elem-32-t robust BDBEA9D7 - animation
+animate-elem-33-t robust 808CD07E - animation
+animate-elem-34-t robust 117C14A9 - animation
+animate-elem-35-t robust 9F2CEEFB - animation
+animate-elem-36-t robust 628B0099 - animation
+animate-elem-37-t robust 061D506B - animation
+animate-elem-38-t robust CC9C22BA - animation
+animate-elem-39-t robust 57173632 - animation
+animate-elem-40-t robust 715A5448 - animation
+animate-elem-41-t robust CA4BAB61 - animation
+animate-elem-44-t robust 6DC42549 - animation
+animate-elem-46-t robust BE1AD4F4 - animation
+animate-elem-52-t robust ADC8A4AA - animation
+animate-elem-53-t robust 2BED553E - animation
+animate-elem-61-t robust 74DCAD65 - animation
+animate-elem-64-t robust EC8E79AA - animation
+animate-elem-65-t robust 0CA0E2FC - animation
+animate-elem-66-t robust 9FDCD9CC - animation
+animate-elem-67-t robust 194A10F8 - animation
+animate-elem-68-t robust 7109C667 - animation
+animate-elem-69-t robust B34B39AA - animation
+animate-elem-70-t robust 69B69FA0 - animation
+animate-elem-77-t robust 9D955536 - animation
+animate-elem-78-t robust 71B7112E - animation
+animate-elem-80-t robust BCC51B83 - animation
+animate-elem-81-t robust 49D6857E - animation
+animate-elem-82-t robust F85049B7 - animation
+animate-elem-83-t robust 9770CC13 - animation
+animate-elem-84-t robust A6356B25 - animation
+animate-elem-85-t robust C933A6BA - animation
+animate-elem-86-t robust 9C9876AC - animation
+conf-reader-201-t robust 9D955536 - scripting
+coords-constr-201-t robust F014FA95 - constrained transformations
+coords-constr-202-t robust F014FA95 - constrained transformations
+coords-constr-203-t robust F014FA95 - constrained transformations
+coords-constr-204-t robust C8D530E1 - constrained transformations
+coords-coord-01-t render 146C1525 0.50
+coords-pAR-201-t robust 9D955536 - audio and video
+coords-trans-01-t render 7DDFCBAC 0.50
+coords-trans-02-t render 0C213457 0.50
+coords-trans-03-t render 883B6695 0.50
+coords-trans-04-t render FF0D08C8 0.50
+coords-trans-05-t render 96A5DD82 0.50
+coords-trans-06-t render 1510FA11 0.50
+coords-trans-07-t render 86A2166D 0.50
+coords-trans-08-t render 6067ED1D 0.50
+coords-trans-09-t render 42719A3C 0.50
+coords-units-01-t render D2546436 0.50
+coords-viewattr-05-t robust 9D955536 - raster images
+extend-namespace-02-t robust A6096BDA - scripting
+fonts-desc-02-t robust 9D955536 - fonts
+fonts-elem-01-t robust 81019052 - fonts
+fonts-elem-02-t robust 6BBEC1E1 - fonts
+fonts-elem-03-t robust 81019052 - fonts
+fonts-elem-06-t robust FFAEA1C5 - fonts
+fonts-glyph-02-t robust 9D955536 - fonts
+fonts-glyph-03-t robust 9D955536 - fonts
+fonts-glyph-04-t robust 9D955536 - fonts
+fonts-glyph-201-t robust 9D955536 - fonts
+fonts-glyph-202-t robust 9D955536 - fonts
+fonts-glyph-203-t robust A50E3511 - fonts
+fonts-kern-01-t robust 3E1535A2 - fonts
+fonts-overview-201-t robust 530C47D1 - fonts
+interact-dom-02-t robust E6B05FF1 - interactivity
+interact-event-201-t robust 9D955536 - interactivity
+interact-event-202-t robust 0A7F2F65 - interactivity
+interact-event-203-t robust 82C0B0A9 - interactivity
+interact-focus-201-t robust 407B8778 - interactivity
+interact-focus-202-t robust D0E71E72 - interactivity
+interact-focus-203-t robust 1EFDF7ED - interactivity
+interact-focus-204-t robust 79753B28 - interactivity
+interact-focus-205-t robust DB9CB8DD - interactivity
+interact-focus-206-t robust 79753B28 - interactivity
+interact-focus-207-t robust 79753B28 - interactivity
+interact-focus-208-t robust 9D955536 - interactivity
+interact-focus-209-t robust 9D955536 - interactivity
+interact-focus-210-t robust C6CEAC76 - interactivity
+interact-focus-211-t robust 837588AE - interactivity
+interact-focus-212-t robust 16E492F8 - interactivity
+interact-order-04-t robust 7B352F3C - interactivity
+interact-order-05-t robust 7B352F3C - interactivity
+interact-order-06-t robust 506E8131 - interactivity
+interact-pevents-02-t robust 35AD5D61 - interactivity
+interact-pevents-05-t robust 59261A68 - interactivity
+interact-pevents-06-t robust 844490EA - interactivity
+interact-pevents-07-t robust 68F5577C - interactivity
+interact-pevents-08-t robust 9D955536 - interactivity
+interact-zoom-01-t robust 6E59B336 - interactivity
+interact-zoom-02-t robust 6E59B336 - interactivity
+interact-zoom-03-t robust 1C42D509 - interactivity
+intro-compat-201-t robust A82B5621 - UTF-16 encoding and text
+jpeg-required-201-t robust 9D955536 - raster images
+jpeg-required-202-t robust 9D955536 - raster images
+jpeg-required-203-t robust 9D955536 - raster images
+jpeg-required-204-t robust 9D955536 - raster images
+jpeg-required-205-t robust 9D955536 - raster images
+jpeg-required-206-t robust 9D955536 - raster images
+jpeg-required-207-t robust 9D955536 - raster images
+jpeg-required-208-t robust 9D955536 - raster images
+jpeg-required-209-t robust 9D955536 - raster images
+linking-a-03-t robust DC1FD7ED - external references
+linking-a-08-t robust 9D955536 - external references
+linking-a-201-t render 8E6A515C 0.50
+linking-frag-201-t robust FDB84794 - linking
+linking-frag-202-t robust 1F6BBB01 - linking
+linking-frag-203-t robust 53D48631 - linking
+linking-frag-204-t robust 741790B4 - linking
+linking-refs-201-t robust 9D955536 - linking
+linking-refs-202-t robust 9D955536 - linking
+linking-refs-203-t robust E84A36CE - linking
+linking-refs-204-t robust 1C72D697 - linking
+linking-refs-205-t robust 9D955536 - linking
+linking-refs-206-t robust 1D51348A - linking
+linking-uri-03-t robust 7FC0F6E5 - linking
+media-alevel-201-t robust D65500FD - audio and video
+media-alevel-202-t robust D65500FD - audio and video
+media-alevel-203-t robust 437EE7FD - audio and video
+media-alevel-204-t robust 18955D7B - audio and video
+media-alevel-205-t robust 437EE7FD - audio and video
+media-alevel-206-t robust 9D955536 - audio and video
+media-alevel-207-t robust 9D955536 - audio and video
+media-alevel-208-t robust 9D955536 - audio and video
+media-anim-201-t robust 9486A167 - audio and video
+media-anim-202-t robust 9F7D0147 - audio and video
+media-anim-203-t robust B71869BA - audio and video
+media-anim-204-t robust 68C795F0 - audio and video
+media-anim-205-t robust 1D4E208C - audio and video
+media-anim-206-t robust E449E6F2 - audio and video
+media-anim-207-t robust A70630B1 - audio and video
+media-anim-208-t robust 68C795F0 - audio and video
+media-anim-209-t robust ED1E70E9 - audio and video
+media-anim-210-t robust ED1E70E9 - audio and video
+media-anim-211-t robust DA90B1EB - audio and video
+media-anim-212-t robust 66B663E3 - audio and video
+media-anim-213-t robust 9D955536 - audio and video
+media-audio-201-t robust 9D955536 - audio and video
+media-audio-202-t robust 9D955536 - audio and video
+media-audio-203-t robust 9D955536 - audio and video
+media-audio-204-t robust C3A67294 - audio and video
+media-audio-205-t robust 9D955536 - audio and video
+media-audio-206-t robust 9D955536 - audio and video
+media-audio-207-t robust 9D955536 - audio and video
+media-audio-208-t robust 9D955536 - audio and video
+media-audio-209-t robust 73208CE0 - audio and video
+media-audio-210-t robust 4C7A0562 - audio and video
+media-audio-211-t robust 9D955536 - audio and video
+media-audio-212-t robust C1C9F908 - audio and video
+media-audio-213-t robust C1C9F908 - audio and video
+media-audio-214-t robust 9D955536 - audio and video
+media-audio-215-t robust 7A69158E - audio and video
+media-video-201-t robust 85FDCEE4 - audio and video
+media-video-202-t robust BE61F008 - audio and video
+media-video-203-t robust 10BB5900 - audio and video
+media-video-204-t robust BE61F008 - audio and video
+media-video-205-t robust BE61F008 - audio and video
+media-video-206-t robust BE61F008 - audio and video
+media-video-207-t robust BE61F008 - audio and video
+media-video-208-t robust 5F987CF7 - audio and video
+media-video-209-t robust 5F987CF7 - audio and video
+media-video-210-t robust 6404421B - audio and video
+media-video-211-t robust 5F987CF7 - audio and video
+media-video-212-t robust 28F47D90 - audio and video
+media-video-213-t robust 19530304 - audio and video
+media-video-214-t robust 79F22E67 - audio and video
+media-video-215-t robust 6CAF67EE - audio and video
+media-video-216-t robust 4651CCE7 - audio and video
+media-video-218-t robust 2CCFD275 - audio and video
+media-video-219-t robust 5BD44BB1 - audio and video
+media-video-220-t robust 5BD44BB1 - audio and video
+media-video-221-t robust 28F1CF26 - audio and video
+media-video-222-t robust DA90B1EB - audio and video
+metadata-example-01-t render 3A966CA7 0.50
+paint-color-01-t render A4B4B791 0.50
+paint-color-03-t render 457C859F 0.50
+paint-color-04-t robust C9E9277F - system colors
+paint-color-05-t render 54571955 0.50
+paint-color-201-t render 7690A5D4 0.50
+paint-fill-01-t render 305A220C 0.50
+paint-fill-02-t render 09E61804 0.50
+paint-fill-03-t render 5B90FF82 0.50
+paint-fill-04-t render FAB81B1C 0.50
+paint-fill-05-t render 3D10BF7E 0.50
+paint-grad-04-t render D915F11F 0.50
+paint-grad-05-t render 14C60268 0.50
+paint-grad-07-t render 5E2A791F 0.50
+paint-grad-08-t render 9D955536 0.50
+paint-grad-09-t render 2A605E00 0.50
+paint-grad-11-t render 54D0A11F 0.50
+paint-grad-12-t render 120D69B8 0.50
+paint-grad-15-t render 5B08C88B 0.50
+paint-grad-16-t render CC0CAEFF 0.50
+paint-grad-17-t render A055535D 0.50
+paint-grad-18-t render 861AB0B6 0.50
+paint-grad-19-t robust 84DC1D5A - animation
+paint-grad-201-t render 70982948 0.50
+paint-grad-202-t robust C3807D1A - text
+paint-grad-203-t render 3C46D63F 0.50
+paint-grad-204-t render 7BDCF85D 0.50
+paint-grad-205-t render 6F8226C2 0.50
+paint-nsstroke-201-t render 62C665D1 0.50
+paint-nsstroke-203-t robust 90FA9A24 - animation
+paint-other-201-t render 7171289D 0.50
+paint-other-203-t robust 861E90CF - animation
+paint-stroke-01-t render DEE3E538 0.50
+paint-stroke-02-t render 817B95DF 0.50
+paint-stroke-03-t render D7E2E788 0.50
+paint-stroke-04-t render 6E70BBAC 0.50
+paint-stroke-05-t render 31E7C1D3 0.50
+paint-stroke-06-t render 693B6250 0.50
+paint-stroke-07-t render BA953F2F 0.50
+paint-stroke-08-t render 9FDF3E63 0.50
+paint-stroke-201-t robust F71F656A - animation
+paint-stroke-202-t render C6C5B0F9 0.50
+paint-stroke-204-t render 0F5593E5 1.00 anti aliasing fringes of the covered red reference shapes
+paint-stroke-205-t robust 95B019F0 - animation
+paint-stroke-207-t render 7B4DB4FE 0.50
+paint-vfill-201-t robust 607051B5 - animation
+paint-vfill-202-t robust 9775FF98 - raster images
+paint-vfill-203-t robust E0F3F26E - animation
+paint-vfill-204-t robust 8FD9C689 - raster images
+paint-vfill-205-t render 9775FF98 0.50
+paint-vfill-206-t robust 56CD0457 - animation
+paths-data-01-t render AA5A996B 0.50
+paths-data-02-t render EC3AD367 0.50
+paths-data-04-t render D15A1A6B 0.50
+paths-data-05-t render A7980F60 0.50
+paths-data-06-t render D4AD4F14 0.50
+paths-data-07-t render 95F3D839 0.50
+paths-data-08-t render D15A1A6B 0.50
+paths-data-09-t render A7980F60 0.50
+paths-data-10-t render 30BFDA43 0.50
+paths-data-12-t render 4DEF9E07 0.50
+paths-data-13-t render 975C8652 0.50
+paths-data-14-t render BC12D67F 0.50
+paths-data-15-t render A2E8EFE2 0.50
+render-elems-01-t render F81DE23B 0.50
+render-elems-02-t render F367B9D9 0.50
+render-elems-03-t robust 9D955536 - entity declarations
+render-elems-06-t render 9D955536 0.50
+render-elems-07-t render 9D955536 0.50
+render-elems-08-t render 9D955536 0.50
+render-groups-01-t robust 453922B0 - raster images and fonts
+render-groups-03-t robust 453922B0 - raster images and fonts
+script-element-201-t robust 72A76BA8 - scripting
+script-element-202-t robust 72A76BA8 - scripting
+script-element-203-t robust D6B32419 - scripting
+script-handle-05-t robust 1B621C9B - scripting
+script-handle-06-t robust A86C9CA9 - scripting
+script-handle-07-t robust A86C9CA9 - scripting
+script-handle-08-t robust A86C9CA9 - scripting
+script-handle-201-t robust 50E10D9A - scripting
+script-handle-202-t robust 491A0CFC - scripting
+script-listener-201-t robust 9D955536 - scripting
+script-listener-202-t robust 82265797 - scripting
+script-listener-203-t robust ADA0F987 - scripting
+script-listener-204-t robust 49CB3E7C - scripting
+shapes-circle-01-t render 9F6E184A 0.50
+shapes-circle-02-t render 50CEFAE1 0.50
+shapes-circle-03-t render 0F917331 0.50
+shapes-ellipse-01-t render B5CFFF7B 0.50
+shapes-ellipse-02-t render CBAAA7A0 0.50
+shapes-ellipse-03-t render 18EA3F65 0.50
+shapes-intro-01-t render FC936B4F 0.50
+shapes-line-01-t render C6E88E7C 0.50
+shapes-line-02-t render 7F8EF9D1 0.50
+shapes-polygon-01-t render D0B0D754 0.50
+shapes-polygon-02-t render EDE3DC74 0.50
+shapes-polyline-01-t render 48E3B369 0.50
+shapes-polyline-02-t render 5B6E976E 0.50
+shapes-rect-01-t render 1E86CF1B 0.50
+shapes-rect-02-t render 096D4FFC 0.50
+shapes-rect-03-t render 6292419C 0.50
+struct-class-201-t robust 82022DE8 - scripting
+struct-common-201-t robust 453AD6E7 - scripting
+struct-cond-01-t render 0E70F7C4 0.50
+struct-cond-02-t render 9D955536 0.50
+struct-cond-03-t render 7D706FC2 0.50
+struct-cond-204-t render 9D955536 0.50
+struct-cond-205-t render 9D955536 0.50
+struct-cond-209-t render 05669C16 0.50
+struct-cond-210-t render B1BBA286 0.50
+struct-defs-01-t render 7FA5F4B7 0.50
+struct-defs-201-t render 660947DC 0.50
+struct-discard-201-t robust A8842E65 - animation
+struct-discard-204-t robust 78456AB9 - animation
+struct-discard-205-t robust E4C07FF2 - animation
+struct-discard-206-t robust AA859AF2 - animation
+struct-discard-207-t robust FFCA2A7E - animation
+struct-frag-02-t render B246D2DE 0.50
+struct-frag-03-t render B246D2DE 0.50
+struct-frag-04-t render B246D2DE 0.50
+struct-frag-05-t robust 9D955536 - external references
+struct-frag-06-t render D3893384 0.50
+struct-group-01-t render D5EEBC19 0.50
+struct-group-03-t render A19A32EE 0.50
+struct-image-01-t robust 9D955536 - raster images
+struct-image-03-t robust D498F22F - raster images
+struct-image-04-t robust 9D955536 - raster images
+struct-image-06-t robust 6B4638DC - raster images
+struct-image-07-t robust 9D955536 - raster images
+struct-image-08-t robust 68ED605B - raster images
+struct-image-09-t robust 11321B30 - raster images
+struct-image-10-t robust 68ED605B - raster images
+struct-progressive-201-t robust 9C3637BB - progressive rendering
+struct-progressive-202-t robust 9C3637BB - progressive rendering
+struct-progressive-203-t robust 9918095B - progressive rendering
+struct-progressive-204-t robust 9918095B - progressive rendering
+struct-svg-201-t render E30FB129 0.50
+struct-svg-202-t render E30FB129 0.50
+struct-svg-203-t robust 9D955536 - text
+struct-svg-204-t render A82B5621 0.50
+struct-use-01-t render 63ED0E21 1.00 the used image and text are not rendered
+struct-use-03-t render 1B740DD9 0.50
+struct-use-09-t render BECDD3FF 0.50
+struct-use-201-t robust 4C7F81ED - external references
+struct-use-202-t robust FC483DC0 - external references
+struct-use-203-t robust 9D955536 - external references
+struct-use-204-t robust 9D955536 - external references
+struct-use-205-t robust 2445039D - scripting
+struct-use-206-t robust 30485A26 - external references
+struct-use-207-t robust 9D955536 - external references
+struct-use-208-t render 3C65D0B6 0.50
+struct-use-209-t robust D1CD2825 - external references
+struct-use-recursion-01-t render B41F4965 0.50
+struct-use-recursion-02-t robust 2DA5C199 - external references
+struct-use-recursion-03-t robust 329C647D - external references
+styling-inherit-01-t render 96A0D7BC 0.50
+styling-inherit-02-t robust 879483B6 - animation
+styling-inherit-03-t robust 12B345C4 - animation
+styling-pres-01-t render 6B1CCB9B 0.50
+text-align-01-t robust 9C54FA7E - text
+text-align-07-t robust 39886623 - text
+text-align-08-t robust BA9B03E2 - text
+text-align-201-t robust 5889D590 - text
+text-align-202-t robust 26D0670B - text
+text-area-201-t robust 5D8EF9AB - text
+text-area-202-t robust 5D8EF9AB - text
+text-area-203-t robust DC14185C - text
+text-area-204-t robust DC14185C - text
+text-area-205-t robust 2D490CB3 - text
+text-area-206-t robust BE935B74 - text
+text-area-207-t robust 7ABC1B57 - text
+text-area-208-t robust CDB19011 - text
+text-area-209-t robust 8FAA4864 - text
+text-area-210-t robust DC14185C - text
+text-area-211-t robust 664261CB - text
+text-area-213-t robust DB611FAC - text
+text-area-220-t robust DC14185C - text
+text-area-221-t robust 6C49DDF5 - text
+text-area-222-t robust FEC8E3B7 - text
+text-edit-201-t robust C05B27CE - text
+text-fonts-01-t robust 9D955536 - text
+text-fonts-02-t robust 9D955536 - text
+text-fonts-03-t robust 9D955536 - text
+text-fonts-04-t robust 9D955536 - text
+text-fonts-202-t robust 9D955536 - text
+text-intro-01-t robust 9D955536 - text
+text-intro-04-t robust 9D955536 - text
+text-intro-05-t robust 9D955536 - text
+text-intro-06-t robust F5047A57 - text
+text-intro-201-t robust 6915921C - text
+text-text-04-t robust CB0E7102 - text
+text-text-06-t robust EF5609A2 - text
+text-text-07-t robust 9D955536 - text
+text-text-08-t robust 9D955536 - text
+text-text-09-t robust 9D955536 - text
+text-tselect-03-t robust FBFF74CD - text
+text-ws-01-t robust 031405E7 - text
+text-ws-02-t robust C5E80519 - text
+udom-conform-201-t robust 58AA025C - scripting
+udom-dom-201-t robust 58AA025C - scripting
+udom-dom-202-t robust 58AA025C - scripting
+udom-dom-203-t robust 58AA025C - scripting
+udom-dom-204-t robust 3B5AAAB8 - scripting
+udom-dom-206-t robust 00768BA0 - scripting
+udom-dom-207-t robust AFE53A99 - scripting
+udom-dom-209-t robust D550622F - scripting
+udom-dom-210-t robust CA9E6146 - scripting
+udom-dom-211-t robust 58AA025C - scripting
+udom-dom-213-t robust 58AA025C - scripting
+udom-event-201-t robust A26BE74F - scripting
+udom-event-202-t robust 1245C070 - scripting
+udom-event-203-t robust 1053F40B - scripting
+udom-event-204-t robust 1245C070 - scripting
+udom-event-205-t robust ECE1995D - scripting
+udom-event-207-t robust 133A89F0 - scripting
+udom-event-208-t robust 6967962A - scripting
+udom-event-209-t robust 1245C070 - scripting
+udom-event-210-t robust C0F94E50 - scripting
+udom-glob-201-t robust 58AA025C - scripting
+udom-glob-202-t robust 9D955536 - scripting
+udom-glob-203-t robust BFEF5338 - scripting
+udom-glob-204-t robust BFEF5338 - scripting
+udom-node-201-t robust 79719674 - scripting
+udom-node-202-t robust 9D955536 - scripting
+udom-node-204-t robust 9C5364FD - scripting
+udom-over-01-t robust B04ED050 - scripting
+udom-smil-201-t robust 201CD49D - scripting
+udom-smil-202-t robust EDE6BC63 - scripting
+udom-smil-203-t robust 201CD49D - scripting
+udom-svg-201-t robust 58AA025C - scripting
+udom-svg-202-t robust 58AA025C - scripting
+udom-svg-204-t robust DDCBF4CA - scripting
+udom-svg-205-t robust 58AA025C - scripting
+udom-svg-206-t robust FB91AD3D - scripting
+udom-svg-208-t robust 4FE18DED - scripting
+udom-svg-209-t robust D798695E - scripting
+udom-svg-210-t robust 79D88876 - scripting
+udom-svg-211-t robust 79D88876 - scripting
+udom-svg-213-t robust 707D2C9A - scripting
+udom-svg-216-t robust 680D789D - scripting
+udom-svg-218-t robust 4F75F8EB - scripting
+udom-svg-220-t robust 56F47909 - scripting
+udom-svg-224-t robust 8706C2E3 - scripting
+udom-svg-225-t robust BBAEA92B - scripting
+udom-svg-226-t robust DC070AC3 - scripting
+udom-svg-227-t robust 9B204F1D - scripting
+udom-svg-228-t robust 6B9B6AAD - scripting
+udom-svg-231-t robust D5D188FC - scripting
+udom-svg-232-t robust B260541A - scripting
+udom-svg-233-t robust E5687C90 - scripting
+udom-svg-236-t robust 31F33B6E - scripting
+udom-svg-237-t robust 31F33B6E - scripting
+udom-svgcolor-201-t robust 66FB13E4 - scripting
+udom-svglocatable-201-t robust A2C3A3D3 - scripting
+udom-svglocatable-202-t robust 08BC9348 - scripting
+udom-svglocatable-203-t robust 21FD68FB - scripting
+udom-svgmatrix-201-t robust 66FB13E4 - scripting
+udom-svgmatrix-202-t robust 66FB13E4 - scripting
+udom-svgmatrix-203-t robust 66FB13E4 - scripting
+udom-svgmatrix-204-t robust 66FB13E4 - scripting
+udom-svgmatrix-205-t robust 66FB13E4 - scripting
+udom-svgmatrix-206-t robust 66FB13E4 - scripting
+udom-svgpath-201-t robust 6ED44876 - scripting
+udom-svgpath-202-t robust D535DBB1 - scripting
+udom-svgpoint-201-t robust 66FB13E4 - scripting
+udom-svgrect-201-t robust 66FB13E4 - scripting
+udom-textcontent-201-t robust 99086AA6 - scripting
+udom-textcontent-202-t robust F594A4CA - scripting
+udom-traitaccess-201-t robust D2BB9E85 - scripting
+udom-traitaccess-202-t robust 49E4FF7E - scripting
+udom-traitaccess-203-t robust BB548574 - scripting
+udom-traitaccess-204-t robust B1072F80 - scripting
+udom-traitaccess-205-t robust 2913A224 - scripting
+udom-traitaccess-206-t robust 2913A224 - scripting
+udom-traitaccess-207-t robust 2913A224 - scripting
