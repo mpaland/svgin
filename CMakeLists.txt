@@ -10,6 +10,7 @@ else()
 endif()
 
 option(SVG_BUILD_TESTS                   "Build the svg test suite"                ${SVG_IS_TOP_LEVEL})
+option(SVG_BUILD_FUZZER                  "Build the svg fuzzer (clang, libFuzzer)" OFF)
 option(SVG_DISABLE_SUPPORT_GRADIENT      "Disable support for gradients"           OFF)
 option(SVG_DISABLE_SUPPORT_STROKE        "Disable support for strokes"             OFF)
 option(SVG_DISABLE_SUPPORT_DASH          "Disable support for dashed strokes"      OFF)
@@ -68,6 +69,7 @@ if(SVG_BUILD_TESTS)
     test/test_paint.cpp
     test/test_path.cpp
     test/test_raster.cpp
+    test/test_robustness.cpp
     test/test_shapes.cpp
     test/test_stroke.cpp
     test/test_structure.cpp
@@ -91,4 +93,29 @@ if(SVG_BUILD_TESTS)
   target_compile_definitions(svg_tests PRIVATE SVG_W3C_DIR="${SVG_W3C_DIR}" SVG_W3C_MANIFEST="${CMAKE_CURRENT_SOURCE_DIR}/test/w3c/manifest.txt")
   add_test(NAME svg_tests COMMAND svg_tests "~[w3c]")
   add_test(NAME svg_w3c   COMMAND svg_tests "[w3c]")
+
+  # The renderer as it is used on an embedded system: without exceptions and RTTI and, if the compiler has the
+  # option, without the floating point registers, so any use of float or double is a compiler error.
+  # The object file must not refer to the heap or to any other library function
+  add_library(svg_freestanding OBJECT test/freestanding.cpp)
+  svg_test_target(svg_freestanding)
+  if(NOT MSVC)
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-mgeneral-regs-only SVG_HAS_GENERAL_REGS_ONLY)
+    target_compile_options(svg_freestanding PRIVATE -fno-exceptions -fno-rtti $<$<BOOL:${SVG_HAS_GENERAL_REGS_ONLY}>:-mgeneral-regs-only>)
+    if(CMAKE_NM AND NOT CMAKE_CXX_FLAGS MATCHES "sanitize|coverage")
+      add_test(NAME svg_symbols COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJECT=$<TARGET_OBJECTS:svg_freestanding>
+                                        -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_symbols.cmake)
+    endif()
+  endif()
+endif()
+
+
+# the fuzzer: svg_fuzz -max_total_time=60 <corpus directory> test/w3c/suite/svggen
+if(SVG_BUILD_FUZZER)
+  add_executable(svg_fuzz test/fuzz/fuzz_render.cpp)
+  target_link_libraries(svg_fuzz PRIVATE svg::svg)
+  target_compile_options(svg_fuzz PRIVATE -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all)
+  target_link_options(svg_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+  set_target_properties(svg_fuzz PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 endif()

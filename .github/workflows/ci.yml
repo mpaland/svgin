@@ -17,7 +17,7 @@ jobs:
   msvc:
     name: msvc ${{ matrix.config }}
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +25,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Cache the W3C test suite
+        uses: actions/cache@v4
+        with:
+          path: test/w3c/suite
+          key: w3c-svg-tiny-12-20080912
+
+      - name: Fetch the W3C test suite
+        run: python -I tools/w3c_fetch.py
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
@@ -38,7 +47,7 @@ jobs:
   gcc-clang:
     name: ${{ matrix.cc }} ${{ matrix.config }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +58,15 @@ jobs:
       CXX: ${{ matrix.cc == 'gcc' && 'g++' || 'clang++' }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Cache the W3C test suite
+        uses: actions/cache@v4
+        with:
+          path: test/w3c/suite
+          key: w3c-svg-tiny-12-20080912
+
+      - name: Fetch the W3C test suite
+        run: python3 -I tools/w3c_fetch.py
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
@@ -62,13 +80,22 @@ jobs:
   sanitizers:
     name: clang ASan + UBSan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       CC: clang
       CXX: clang++
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
     steps:
       - uses: actions/checkout@v7
+
+      - name: Cache the W3C test suite
+        uses: actions/cache@v4
+        with:
+          path: test/w3c/suite
+          key: w3c-svg-tiny-12-20080912
+
+      - name: Fetch the W3C test suite
+        run: python3 -I tools/w3c_fetch.py
 
       - name: Configure
         run: |
@@ -81,3 +108,33 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  fuzzer:
+    name: clang fuzzer
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache the W3C test suite
+        uses: actions/cache@v4
+        with:
+          path: test/w3c/suite
+          key: w3c-svg-tiny-12-20080912
+
+      - name: Fetch the W3C test suite
+        run: python3 -I tools/w3c_fetch.py
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSVG_BUILD_TESTS=OFF -DSVG_BUILD_FUZZER=ON
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Fuzz
+        run: |
+          mkdir corpus
+          build/svg_fuzz -max_total_time=300 -max_len=8192 -timeout=20 corpus test/w3c/suite/svggen
