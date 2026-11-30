@@ -328,6 +328,30 @@ inline std::int32_t abs32(std::int32_t value)
 
 
 /**
+ * Add two numbers
+ * \param a Number in 16.16 format
+ * \param b Number in 16.16 format
+ * \return a + b in 16.16 format
+ */
+inline fix_type fix_add(fix_type a, fix_type b)
+{
+  return sat(static_cast<std::int64_t>(a) + b);
+}
+
+
+/**
+ * Subtract two numbers
+ * \param a Number in 16.16 format
+ * \param b Number in 16.16 format
+ * \return a - b in 16.16 format
+ */
+inline fix_type fix_sub(fix_type a, fix_type b)
+{
+  return sat(static_cast<std::int64_t>(a) - b);
+}
+
+
+/**
  * Multiply two numbers
  * \param a Number in 16.16 format
  * \param b Number in 16.16 format
@@ -394,6 +418,25 @@ inline std::uint32_t isqrt(std::uint32_t value)
     }
   }
   return root;
+}
+
+
+/**
+ * Integer square root of a 64 bit value
+ * \param value Value
+ * \return Square root, may be one too low
+ */
+inline std::uint32_t isqrt64(std::uint64_t value)
+{
+  if (value <= 0xFFFFFFFFU) {
+    return isqrt(static_cast<std::uint32_t>(value));
+  }
+  // the root of the upper 32 bit is an estimation with 16 bit, every Newton step doubles the precision
+  const std::uint32_t shift = (bits(value) - 31U) & ~1U;
+  std::uint64_t root = static_cast<std::uint64_t>(isqrt(static_cast<std::uint32_t>(value >> shift))) << (shift / 2U);
+  root = (root + value / root) >> 1U;
+  root = (root + value / root) >> 1U;
+  return root > 0xFFFFFFFFU ? 0xFFFFFFFFU : static_cast<std::uint32_t>(root);
 }
 
 
@@ -487,16 +530,20 @@ inline void sincos(std::uint32_t a, std::int32_t& s, std::int32_t& c)
 
 
 /**
- * Angle of a vector
- * \param y Y component, any scale
+ * Angle and length of a vector
  * \param x X component, any scale
+ * \param y Y component, any scale
+ * \param length Length of the vector in the scale of the components, nullptr if not needed
  * \return Binary angle, 0 for the null vector
  */
-inline std::uint32_t angle_of(std::int64_t y, std::int64_t x)
+inline std::uint32_t polar(std::int64_t x, std::int64_t y, std::int64_t* length)
 {
   // scale the vector to 28 bit for the best resolution
   const std::uint32_t n = bits(static_cast<std::uint64_t>((x < 0 ? -x : x) | (y < 0 ? -y : y)));
   if (n == 0U) {
+    if (length) {
+      *length = 0;
+    }
     return 0U;
   }
   std::int32_t vx = static_cast<std::int32_t>(n > 28U ? x >> (n - 28U) : shl(x, 28U - n));
@@ -507,6 +554,11 @@ inline std::uint32_t angle_of(std::int64_t y, std::int64_t x)
     vy = -vy;
   }
   const std::uint32_t a = static_cast<std::uint32_t>(cordic(vx, vy, 0, true));
+  if (length) {
+    // the vector is rotated to the x axis and scaled by the CORDIC gain
+    const std::int64_t len = (static_cast<std::int64_t>(vx) * 0x26DD3B6A) >> 30U;
+    *length = n > 28U ? shl(len, n - 28U) : len >> (28U - n);
+  }
   return flip ? a + 0x80000000U : a;
 }
 
@@ -1018,6 +1070,21 @@ public:
 
 
   /**
+   * Check if a box is hidden: nothing inside of it has an effect on the pixels of the clip, except its winding,
+   * so any geometry inside of the box can be replaced by a line between its ends
+   * \param x0 Left of the box in 26.6 format
+   * \param y0 Top of the box
+   * \param x1 Right of the box
+   * \param y1 Bottom of the box
+   * \return True if the box is hidden
+   */
+  inline bool hidden(std::int32_t x0, std::int32_t y0, std::int32_t x1, std::int32_t y1) const
+  {
+    return (x1 <= ox_) || (x0 >= ox_ + cw_) || (y1 <= oy_) || (y0 >= oy_ + ch_);
+  }
+
+
+  /**
    * Begin a shape
    * \param evenodd Fill rule, true for even-odd, false for nonzero
    */
@@ -1156,6 +1223,680 @@ public:
       sweep();
     } while (next());
     return false;
+  }
+};
+
+
+///////////////////////////////////////////////////////////////////////////////
+// M A T R I X
+//
+// Transformation of the user space (16.16) to the device space (26.6):
+//   x' = a * x + c * y + e
+//   y' = b * x + d * y + f
+// The linear part has 30 significant bits with a common exponent, so small
+// and big scale factors keep their precision
+
+typedef struct tag_matrix_type {
+  std::int32_t a, b, c, d;    // linear part, the values are a * 2^-shift
+  std::int32_t e, f;          // translation in device space, 26.6 format
+  std::int32_t shift;         // exponent of the linear part, 0 to 52
+} matrix_type;
+
+// device coordinates are limited to this range, so their differences and products are safe
+static const std::int32_t DEVICE_MAX = 1L << 27U;
+
+
+/**
+ * Limit a device coordinate
+ * \param value Coordinate in 26.6 format
+ * \return Coordinate in the range -DEVICE_MAX to DEVICE_MAX
+ */
+inline std::int32_t device(std::int64_t value)
+{
+  return static_cast<std::int32_t>(value > DEVICE_MAX ? DEVICE_MAX : (value < -DEVICE_MAX ? -DEVICE_MAX : value));
+}
+
+
+/**
+ * Set the identity: one user unit is one pixel
+ * \param m Matrix
+ */
+inline void matrix_identity(matrix_type& m)
+{
+  m.a = m.d = UNIT;
+  m.b = m.c = 0;
+  m.e = m.f = 0;
+  m.shift = 30;
+}
+
+
+/**
+ * Transform a vector by the linear part
+ * \param m Matrix
+ * \param x X component in 16.16 format
+ * \param y Y component in 16.16 format
+ * \param ox X component in device space, 26.6 format, not limited
+ * \param oy Y component in device space
+ */
+inline void matrix_linear(const matrix_type& m, fix_type x, fix_type y, std::int64_t& ox, std::int64_t& oy)
+{
+  // 16.16 to 26.6 are 10 bits
+  const std::uint32_t s = static_cast<std::uint32_t>(m.shift) + 10U;
+  const std::int64_t  h = 1LL << (s - 1U);
+  ox = (static_cast<std::int64_t>(m.a) * x + static_cast<std::int64_t>(m.c) * y + h) >> s;
+  oy = (static_cast<std::int64_t>(m.b) * x + static_cast<std::int64_t>(m.d) * y + h) >> s;
+}
+
+
+/**
+ * Transform a vector, the translation is not applied
+ * \param m Matrix
+ * \param x X component in 16.16 format
+ * \param y Y component in 16.16 format
+ * \return Vector in device space, 26.6 format
+ */
+inline point_type matrix_vector(const matrix_type& m, fix_type x, fix_type y)
+{
+  std::int64_t ox, oy;
+  matrix_linear(m, x, y, ox, oy);
+  const point_type p = { device(ox), device(oy) };
+  return p;
+}
+
+
+/**
+ * Transform a point
+ * \param m Matrix
+ * \param x X coordinate in 16.16 format
+ * \param y Y coordinate in 16.16 format
+ * \return Point in device space, 26.6 format
+ */
+inline point_type matrix_map(const matrix_type& m, fix_type x, fix_type y)
+{
+  std::int64_t ox, oy;
+  matrix_linear(m, x, y, ox, oy);
+  const point_type p = { device(ox + m.e), device(oy + m.f) };
+  return p;
+}
+
+
+/**
+ * Translate: m = m * translate(x, y)
+ * \param m Matrix
+ * \param x X translation in 16.16 format
+ * \param y Y translation in 16.16 format
+ */
+inline void matrix_translate(matrix_type& m, fix_type x, fix_type y)
+{
+  std::int64_t ox, oy;
+  matrix_linear(m, x, y, ox, oy);
+  m.e = sat(m.e + ox);
+  m.f = sat(m.f + oy);
+}
+
+
+/**
+ * Get the determinant of the linear part
+ * \param m Matrix
+ * \return Determinant of the mantissas, 0 if the matrix is singular. The sign is negative if the matrix mirrors
+ */
+inline std::int64_t matrix_det(const matrix_type& m)
+{
+  return static_cast<std::int64_t>(m.a) * m.d - static_cast<std::int64_t>(m.b) * m.c;
+}
+
+
+/**
+ * Multiply a matrix with a transformation: m = m * t, t is applied first
+ * \param m Matrix
+ * \param a Linear part of t, the values are a * 2^-shift
+ * \param b Linear part of t
+ * \param c Linear part of t
+ * \param d Linear part of t
+ * \param shift Exponent of the linear part of t, 0 to 30
+ * \param e Translation of t in user space, 16.16 format
+ * \param f Translation of t in user space, 16.16 format
+ */
+inline void matrix_multiply(matrix_type& m, std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d, std::int32_t shift,
+                            fix_type e, fix_type f)
+{
+  // the translation of t is a vector of the old user space
+  matrix_translate(m, e, f);
+
+  std::int64_t v[4] = { static_cast<std::int64_t>(m.a) * a + static_cast<std::int64_t>(m.c) * b,
+                        static_cast<std::int64_t>(m.b) * a + static_cast<std::int64_t>(m.d) * b,
+                        static_cast<std::int64_t>(m.a) * c + static_cast<std::int64_t>(m.c) * d,
+                        static_cast<std::int64_t>(m.b) * c + static_cast<std::int64_t>(m.d) * d };
+  std::uint64_t mag = 0U;
+  for (std::uint32_t i = 0U; i < 4U; ++i) {
+    mag |= static_cast<std::uint64_t>(v[i] < 0 ? -v[i] : v[i]);
+  }
+  // normalize the mantissas to 30 bit
+  const std::int32_t n = static_cast<std::int32_t>(bits(mag));
+  std::int32_t sh = n - 30;                   // shift right of the products
+  std::int32_t s  = m.shift + shift - sh;     // exponent of the mantissas
+  if (s > 52) {
+    // tiny values lose their bits
+    sh += s - 52;
+    s   = 52;
+  }
+  for (std::uint32_t i = 0U; i < 4U; ++i) {
+    if (s < 0) {
+      // huge values saturate
+      v[i] = v[i] > 0 ? UNIT : (v[i] < 0 ? -UNIT : 0);
+    }
+    else if (sh >= 0) {
+      v[i] = sh < 63 ? v[i] >> static_cast<std::uint32_t>(sh) : 0;
+    }
+    else {
+      v[i] = shl(v[i], static_cast<std::uint32_t>(-sh));
+    }
+  }
+  m.a = static_cast<std::int32_t>(v[0]);
+  m.b = static_cast<std::int32_t>(v[1]);
+  m.c = static_cast<std::int32_t>(v[2]);
+  m.d = static_cast<std::int32_t>(v[3]);
+  m.shift = s < 0 ? 0 : (n ? s : 30);
+}
+
+
+/**
+ * Scale: m = m * scale(x, y)
+ * \param m Matrix
+ * \param x X scale in 16.16 format
+ * \param y Y scale in 16.16 format
+ */
+inline void matrix_scale(matrix_type& m, fix_type x, fix_type y)
+{
+  matrix_multiply(m, x, 0, 0, y, 16, 0, 0);
+}
+
+
+/**
+ * Rotate: m = m * rotate(angle)
+ * \param m Matrix
+ * \param a Binary angle
+ */
+inline void matrix_rotate(matrix_type& m, std::uint32_t a)
+{
+  std::int32_t s, c;
+  sincos(a, s, c);
+  matrix_multiply(m, c, s, -s, c, 30, 0, 0);
+}
+
+
+/**
+ * Skew: m = m * skewX(angle) or m * skewY(angle)
+ * \param m Matrix
+ * \param a Binary angle
+ * \param y True for skewY, false for skewX
+ */
+inline void matrix_skew(matrix_type& m, std::uint32_t a, bool y)
+{
+  std::int32_t s, c;
+  sincos(a, s, c);
+  // tangent in 16.16 format, saturated at 90 degree
+  const fix_type t = c ? sat(shl(s, 16U) / c) : (s < 0 ? -FIX_MAX : FIX_MAX);
+  matrix_multiply(m, FIX_ONE, y ? t : 0, y ? 0 : t, FIX_ONE, 16, 0, 0);
+}
+
+
+///////////////////////////////////////////////////////////////////////////////
+// T R A C E R
+//
+// Traces the geometry of a shape: lines, curves and arcs in user space become
+// the edges of the fill or of the stroke outline in device space.
+// Curves are flattened by forward differences, arcs by a rotating unit vector,
+// both without recursion and with a number of steps out of the device size
+
+class tracer
+{
+  raster&     ras_;       // rasterizer which takes the edges
+  matrix_type m_;         // user space to device space
+  point_type  first_;     // first point of the subpath in device space
+  point_type  cur_;       // actual point in device space
+  point_type  sfirst_;    // first point of the subpath in stroke space
+  point_type  scur_;      // actual point in stroke space
+  bool        device_;    // the stroke space is the device space: fills and non scaling strokes
+  bool        sub_;       // a subpath is open
+
+
+  /**
+   * Get a point of the stroke space
+   * \param x X coordinate in user space
+   * \param y Y coordinate in user space
+   * \return Point in stroke space
+   */
+  inline point_type space(fix_type x, fix_type y) const
+  {
+    const point_type p = { x, y };
+    return device_ ? matrix_map(m_, x, y) : p;
+  }
+
+
+  /**
+   * Get a vector of the stroke space
+   * \param x X component in user space
+   * \param y Y component in user space
+   * \return Vector in stroke space
+   */
+  inline point_type vector(fix_type x, fix_type y) const
+  {
+    const point_type p = { x, y };
+    return device_ ? matrix_vector(m_, x, y) : p;
+  }
+
+
+  /**
+   * Get the size of a vector of the stroke space in device space
+   * \param v Vector in stroke space
+   * \return Upper bound of the length in 26.6 format
+   */
+  inline std::int32_t size(const point_type& v) const
+  {
+    const point_type d = device_ ? v : matrix_vector(m_, v.x, v.y);
+    return abs32(d.x) + abs32(d.y);
+  }
+
+
+  /**
+   * Take the next vertex of the subpath
+   * \param s Vertex in stroke space
+   * \param dx Direction of the segment to the vertex in stroke space, any scale
+   * \param dy Direction of the segment
+   * \param smooth True if the vertex is inside of a curve, false if it is a corner of the path
+   */
+  void vertex(const point_type& s, std::int64_t dx, std::int64_t dy, bool smooth)
+  {
+    (void)dx; (void)dy; (void)smooth;
+    const point_type p = device_ ? s : matrix_map(m_, s.x, s.y);
+    sub_ = true;
+    ras_.edge(cur_, p);
+    cur_  = p;
+    scur_ = s;
+  }
+
+
+  /**
+   * Finish the subpath
+   * \param closed True if the subpath is closed by the path, false if it is open
+   */
+  void finish(bool closed)
+  {
+    (void)closed;
+    if (sub_) {
+      // a fill is always closed
+      ras_.edge(cur_, first_);
+    }
+    // the next subpath starts at the first point, if it has no own
+    cur_  = first_;
+    scur_ = sfirst_;
+    sub_  = false;
+  }
+
+
+  /**
+   * Trace a cubic bezier curve from the actual point
+   * \param p1 First control point in stroke space
+   * \param p2 Second control point in stroke space
+   * \param p3 End point in stroke space
+   */
+  void curve(const point_type& p1, const point_type& p2, const point_type& p3)
+  {
+    const point_type p0 = scur_;
+    // second differences of the control points
+    const std::int64_t ax = static_cast<std::int64_t>(p0.x) - 2 * static_cast<std::int64_t>(p1.x) + p2.x;
+    const std::int64_t ay = static_cast<std::int64_t>(p0.y) - 2 * static_cast<std::int64_t>(p1.y) + p2.y;
+    const std::int64_t bx = static_cast<std::int64_t>(p1.x) - 2 * static_cast<std::int64_t>(p2.x) + p3.x;
+    const std::int64_t by = static_cast<std::int64_t>(p1.y) - 2 * static_cast<std::int64_t>(p2.y) + p3.y;
+
+    // n = 2^k steps, the distance of the chords to the curve is 3/4 * dd / n^2 at most
+    std::uint32_t k = 0U;
+    if (!hidden(p0, p1, p2, p3)) {
+      const point_type a = { sat(ax), sat(ay) };
+      const point_type b = { sat(bx), sat(by) };
+      const std::int32_t da = size(a);
+      const std::int32_t db = size(b);
+      k = (bits((3ULL * static_cast<std::uint32_t>(da > db ? da : db)) / (4U * SVG_CFG_FLATNESS)) + 1U) / 2U;
+      k = k > 10U ? 10U : k;
+    }
+
+    // forward differences with 3 * k fraction bits, they are exact and end exactly at the end point
+    const std::int64_t c1x = 3 * (static_cast<std::int64_t>(p1.x) - p0.x);
+    const std::int64_t c1y = 3 * (static_cast<std::int64_t>(p1.y) - p0.y);
+    const std::int64_t c3x = static_cast<std::int64_t>(p3.x) - p0.x - 3 * (static_cast<std::int64_t>(p2.x) - p1.x);
+    const std::int64_t c3y = static_cast<std::int64_t>(p3.y) - p0.y - 3 * (static_cast<std::int64_t>(p2.y) - p1.y);
+    std::int64_t d1x = shl(c1x, 2U * k) + shl(3 * ax, k) + c3x;
+    std::int64_t d1y = shl(c1y, 2U * k) + shl(3 * ay, k) + c3y;
+    std::int64_t d2x = shl(6 * ax, k) + 6 * c3x;
+    std::int64_t d2y = shl(6 * ay, k) + 6 * c3y;
+    std::int64_t x   = shl(p0.x, 3U * k);
+    std::int64_t y   = shl(p0.y, 3U * k);
+    const std::int64_t half = (1LL << (3U * k)) >> 1U;
+    for (std::uint32_t i = (1U << k) - 1U; i; --i) {
+      const std::int64_t dx = d1x, dy = d1y;
+      x   += d1x;
+      y   += d1y;
+      d1x += d2x;
+      d1y += d2y;
+      d2x += 6 * c3x;
+      d2y += 6 * c3y;
+      const point_type p = { static_cast<std::int32_t>((x + half) >> (3U * k)), static_cast<std::int32_t>((y + half) >> (3U * k)) };
+      vertex(p, dx, dy, true);
+    }
+    vertex(p3, d1x, d1y, false);
+  }
+
+
+  /**
+   * Check if a curve is hidden, so it can be replaced by a line
+   * \param p0 Control points in stroke space, the curve is inside of their bounding box
+   * \param p1 Control point
+   * \param p2 Control point
+   * \param p3 Control point
+   * \return True if the curve is hidden
+   */
+  inline bool hidden(const point_type& p0, const point_type& p1, const point_type& p2, const point_type& p3) const
+  {
+    if (!device_) {
+      return false;
+    }
+    const std::int32_t x0 = p0.x < p1.x ? p0.x : p1.x, x1 = p0.x < p1.x ? p1.x : p0.x;
+    const std::int32_t x2 = p2.x < p3.x ? p2.x : p3.x, x3 = p2.x < p3.x ? p3.x : p2.x;
+    const std::int32_t y0 = p0.y < p1.y ? p0.y : p1.y, y1 = p0.y < p1.y ? p1.y : p0.y;
+    const std::int32_t y2 = p2.y < p3.y ? p2.y : p3.y, y3 = p2.y < p3.y ? p3.y : p2.y;
+    return ras_.hidden(x0 < x2 ? x0 : x2, y0 < y2 ? y0 : y2, x1 > x3 ? x1 : x3, y1 > y3 ? y1 : y3);
+  }
+
+
+  /**
+   * Trace an elliptical arc from the actual point: center + u * cos(angle) + v * sin(angle)
+   * \param c Center in stroke space
+   * \param u First axis of the ellipse in stroke space
+   * \param v Second axis of the ellipse in stroke space
+   * \param start Binary angle of the actual point
+   * \param sweep Angle of the arc as binary angle, negative for the other direction
+   * \param end End point in stroke space, the arc ends exactly here
+   */
+  void arc(const point_type& c, const point_type& u, const point_type& v, std::uint32_t start, std::int64_t sweep, const point_type& end)
+  {
+    const std::int32_t  ru = size(u);
+    const std::int32_t  rv = size(v);
+    const std::int64_t  n  = arc_steps(static_cast<std::uint64_t>(sweep < 0 ? -sweep : sweep), ru > rv ? ru : rv);
+    std::int32_t ss, sc, rs, rc;
+    sincos(start, ss, sc);
+    sincos(static_cast<std::uint32_t>(sweep / n), rs, rc);
+    for (std::int64_t i = n; i; --i) {
+      // rotate the unit vector by one step
+      const std::int32_t nc = static_cast<std::int32_t>((static_cast<std::int64_t>(sc) * rc - static_cast<std::int64_t>(ss) * rs + (UNIT >> 1U)) >> 30U);
+      const std::int32_t ns = static_cast<std::int32_t>((static_cast<std::int64_t>(sc) * rs + static_cast<std::int64_t>(ss) * rc + (UNIT >> 1U)) >> 30U);
+      // the chord with all its bits is the direction
+      const std::int64_t dx = static_cast<std::int64_t>(u.x) * (nc - sc) + static_cast<std::int64_t>(v.x) * (ns - ss);
+      const std::int64_t dy = static_cast<std::int64_t>(u.y) * (nc - sc) + static_cast<std::int64_t>(v.y) * (ns - ss);
+      sc = nc;
+      ss = ns;
+      if (i == 1) {
+        vertex(end, dx, dy, false);
+      }
+      else {
+        const point_type p = { sat(c.x + ((static_cast<std::int64_t>(u.x) * sc + static_cast<std::int64_t>(v.x) * ss + (UNIT >> 1U)) >> 30U)),
+                               sat(c.y + ((static_cast<std::int64_t>(u.y) * sc + static_cast<std::int64_t>(v.y) * ss + (UNIT >> 1U)) >> 30U)) };
+        vertex(p, dx, dy, true);
+      }
+    }
+  }
+
+
+  /**
+   * Trace a quarter of an axis aligned ellipse from the actual point
+   * \param cx Center in user space
+   * \param cy Center in user space
+   * \param rx X radius
+   * \param ry Y radius
+   * \param start Binary angle of the actual point
+   * \param x End point in user space
+   * \param y End point in user space
+   */
+  inline void quarter(fix_type cx, fix_type cy, fix_type rx, fix_type ry, std::uint32_t start, fix_type x, fix_type y)
+  {
+    arc(space(cx, cy), vector(rx, 0), vector(0, ry), start, 0x40000000LL, space(x, y));
+  }
+
+public:
+
+  /**
+   * ctor
+   * \param ras Rasterizer which takes the edges
+   */
+  explicit tracer(raster& ras)
+    : ras_(ras)
+    , m_()
+    , first_()
+    , cur_()
+    , sfirst_()
+    , scur_()
+    , device_(true)
+    , sub_(false)
+  { }
+
+
+  /**
+   * Begin the geometry of a fill
+   * \param m Matrix of the user space
+   */
+  void begin(const matrix_type& m)
+  {
+    m_      = m;
+    device_ = true;
+    sub_    = false;
+    first_  = cur_ = sfirst_ = scur_ = space(0, 0);
+  }
+
+
+  /**
+   * End the geometry
+   */
+  inline void end()
+  {
+    finish(false);
+  }
+
+
+  /**
+   * Begin a new subpath
+   * \param x Start point in user space
+   * \param y Start point in user space
+   */
+  void move_to(fix_type x, fix_type y)
+  {
+    finish(false);
+    sfirst_ = scur_ = space(x, y);
+    first_  = cur_  = device_ ? scur_ : matrix_map(m_, x, y);
+  }
+
+
+  /**
+   * Line from the actual point
+   * \param x End point in user space
+   * \param y End point in user space
+   */
+  void line_to(fix_type x, fix_type y)
+  {
+    const point_type s = space(x, y);
+    vertex(s, static_cast<std::int64_t>(s.x) - scur_.x, static_cast<std::int64_t>(s.y) - scur_.y, false);
+  }
+
+
+  /**
+   * Cubic bezier curve from the actual point
+   * \param x1 First control point in user space
+   * \param y1 First control point
+   * \param x2 Second control point in user space
+   * \param y2 Second control point
+   * \param x End point in user space
+   * \param y End point
+   */
+  void cubic_to(fix_type x1, fix_type y1, fix_type x2, fix_type y2, fix_type x, fix_type y)
+  {
+    curve(space(x1, y1), space(x2, y2), space(x, y));
+  }
+
+
+  /**
+   * Quadratic bezier curve from the actual point
+   * \param x1 Control point in user space
+   * \param y1 Control point
+   * \param x End point in user space
+   * \param y End point
+   */
+  void quad_to(fix_type x1, fix_type y1, fix_type x, fix_type y)
+  {
+    // the same curve as cubic: the control points are at 2/3 of the way to the control point
+    const point_type q  = space(x1, y1);
+    const point_type p3 = space(x, y);
+    const point_type p1 = { static_cast<std::int32_t>((scur_.x + 2 * static_cast<std::int64_t>(q.x) + 1) / 3),
+                            static_cast<std::int32_t>((scur_.y + 2 * static_cast<std::int64_t>(q.y) + 1) / 3) };
+    const point_type p2 = { static_cast<std::int32_t>((p3.x + 2 * static_cast<std::int64_t>(q.x) + 1) / 3),
+                            static_cast<std::int32_t>((p3.y + 2 * static_cast<std::int64_t>(q.y) + 1) / 3) };
+    curve(p1, p2, p3);
+  }
+
+
+  /**
+   * Elliptical arc of a path
+   * \param x0 Actual point in user space
+   * \param y0 Actual point
+   * \param rx X radius
+   * \param ry Y radius
+   * \param rotation Rotation of the ellipse as binary angle
+   * \param large True for the large arc
+   * \param sweep True for the positive angle direction
+   * \param x End point in user space
+   * \param y End point
+   */
+  void arc_to(fix_type x0, fix_type y0, fix_type rx, fix_type ry, std::uint32_t rotation, bool large, bool sweep, fix_type x, fix_type y)
+  {
+#ifdef SVG_SUPPORT_ARC
+    rx = abs32(rx);
+    ry = abs32(ry);
+    if ((x0 == x) && (y0 == y)) {
+      // no arc at all
+      return;
+    }
+    if ((rx == 0) || (ry == 0)) {
+      line_to(x, y);
+      return;
+    }
+    // half of the chord in the unrotated ellipse
+    std::int32_t rs, rc;
+    sincos(rotation, rs, rc);
+    const std::int64_t hx = (static_cast<std::int64_t>(x0) - x) / 2;
+    const std::int64_t hy = (static_cast<std::int64_t>(y0) - y) / 2;
+    const std::int64_t px = ( rc * hx + rs * hy) >> 30U;
+    const std::int64_t py = (-rs * hx + rc * hy) >> 30U;
+    // the ellipse scaled to the unit circle: angle and half length of the chord, 2.30 format
+    std::int64_t len;
+    const std::uint32_t alpha = polar(shl(px, 30U) / rx, shl(py, 30U) / ry, &len);
+    std::int64_t  dist  = 0;              // distance of the center to the chord
+    std::uint32_t beta  = 0x40000000U;    // half of the angle of the small arc
+    if (len >= UNIT) {
+      // the radii are too small for the chord, they are scaled up to an ellipse with the chord as diameter
+      const std::int64_t limit = static_cast<std::int64_t>(FIX_MAX) << 30U;
+      rx = len > limit / rx ? FIX_MAX : static_cast<fix_type>((rx * len) >> 30U);
+      ry = len > limit / ry ? FIX_MAX : static_cast<fix_type>((ry * len) >> 30U);
+    }
+    else {
+      dist = isqrt64(static_cast<std::uint64_t>((1LL << 60U) - len * len));
+      beta = polar(dist, len, nullptr);
+    }
+    // the center is on the left or on the right of the chord
+    const bool left = large != sweep;
+    std::int32_t as, ac;
+    sincos(alpha, as, ac);
+    const std::int64_t ux = ((left ? dist : -dist) * as) >> 30U;
+    const std::int64_t uy = ((left ? -dist : dist) * ac) >> 30U;
+    const std::int64_t ex = (rx * ux) >> 30U;
+    const std::int64_t ey = (ry * uy) >> 30U;
+    const fix_type cx = sat(((rc * ex - rs * ey) >> 30U) + (static_cast<std::int64_t>(x0) + x) / 2);
+    const fix_type cy = sat(((rs * ex + rc * ey) >> 30U) + (static_cast<std::int64_t>(y0) + y) / 2);
+    // angles of the start point and of the arc
+    const std::uint32_t start = left ? alpha + 0x40000000U - beta : alpha - 0x40000000U + beta;
+    std::int64_t angle = left ? 2LL * beta : -2LL * beta;
+    if (!sweep && (angle > 0)) {
+      angle -= 1LL << 32U;
+    }
+    else if (sweep && (angle < 0)) {
+      angle += 1LL << 32U;
+    }
+    arc(space(cx, cy),
+        vector(static_cast<fix_type>((static_cast<std::int64_t>(rx) * rc) >> 30U), static_cast<fix_type>((static_cast<std::int64_t>(rx) * rs) >> 30U)),
+        vector(static_cast<fix_type>((static_cast<std::int64_t>(ry) * -rs) >> 30U), static_cast<fix_type>((static_cast<std::int64_t>(ry) * rc) >> 30U)),
+        start, angle, space(x, y));
+#else
+    (void)x0; (void)y0; (void)rx; (void)ry; (void)rotation; (void)large; (void)sweep;
+    line_to(x, y);
+#endif
+  }
+
+
+  /**
+   * Close the subpath
+   */
+  inline void close()
+  {
+    finish(true);
+  }
+
+
+  /**
+   * Rectangle with optional round corners as closed subpath
+   * \param x Left in user space
+   * \param y Top in user space
+   * \param w Width, > 0
+   * \param h Height, > 0
+   * \param rx X radius of the corners, 0 to w / 2
+   * \param ry Y radius of the corners, 0 to h / 2
+   */
+  void rect(fix_type x, fix_type y, fix_type w, fix_type h, fix_type rx, fix_type ry)
+  {
+    const fix_type r = fix_add(x, w);
+    const fix_type b = fix_add(y, h);
+    if ((rx <= 0) || (ry <= 0)) {
+      move_to(x, y);
+      line_to(r, y);
+      line_to(r, b);
+      line_to(x, b);
+    }
+    else {
+      // the centers of the corners
+      const fix_type xl = fix_add(x, rx), xr = fix_sub(r, rx);
+      const fix_type yt = fix_add(y, ry), yb = fix_sub(b, ry);
+      move_to(xl, y);
+      line_to(xr, y);
+      quarter(xr, yt, rx, ry, 0xC0000000U, r, yt);
+      line_to(r, yb);
+      quarter(xr, yb, rx, ry, 0x00000000U, xr, b);
+      line_to(xl, b);
+      quarter(xl, yb, rx, ry, 0x40000000U, x, yb);
+      line_to(x, yt);
+      quarter(xl, yt, rx, ry, 0x80000000U, xl, y);
+    }
+    close();
+  }
+
+
+  /**
+   * Ellipse as closed subpath
+   * \param cx Center in user space
+   * \param cy Center in user space
+   * \param rx X radius, > 0
+   * \param ry Y radius, > 0
+   */
+  void ellipse(fix_type cx, fix_type cy, fix_type rx, fix_type ry)
+  {
+    move_to(fix_add(cx, rx), cy);
+    arc(space(cx, cy), vector(rx, 0), vector(0, ry), 0U, 1LL << 32U, sfirst_);
+    close();
   }
 };
 

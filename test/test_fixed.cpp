@@ -100,6 +100,17 @@ TEST_CASE("bits, isqrt and muldiv", "[fixed]")
     CHECK((r + 1U) * (r + 1U) > v);
   }
 
+  CHECK(isqrt64(0U) == 0U);
+  CHECK(isqrt64(1000000ULL * 1000000ULL) == 1000000U);
+  CHECK(isqrt64(0xFFFFFFFFFFFFFFFFULL) == 0xFFFFFFFFU);
+  for (int i = 0; i < 10000; ++i) {
+    const std::uint64_t v = ((static_cast<std::uint64_t>(rnd.next()) << 32U) | rnd.next()) >> (rnd.next() % 40U);
+    const std::uint64_t r = isqrt64(v);
+    // one too low at most
+    CHECK(r * r <= v);
+    CHECK((r + 2U) * (r + 2U) > v);
+  }
+
   CHECK(floor_muldiv(7, 3, 2) == 10);
   CHECK(floor_muldiv(7, -3, 2) == -11);
   CHECK(floor_muldiv(-7, 3, 2) == -11);
@@ -151,7 +162,7 @@ TEST_CASE("sine and cosine", "[cordic]")
 
 TEST_CASE("arcus tangent", "[cordic]")
 {
-  CHECK(angle_of(0, 0) == 0U);
+  CHECK(polar(0, 0, nullptr) == 0U);
   for (int i = -500; i <= 500; ++i) {
     const double a = i * 0.0125;     // radiant, more than a turn
     for (int scale = 0; scale < 3; ++scale) {
@@ -163,7 +174,9 @@ TEST_CASE("arcus tangent", "[cordic]")
         continue;
       }
       const double expected = std::atan2(static_cast<double>(y), static_cast<double>(x));
-      double       result   = angle_of(y, x) * (2.0 * PI / 4294967296.0);
+      std::int64_t length   = 0;
+      double       result   = polar(x, y, &length) * (2.0 * PI / 4294967296.0);
+      CHECK(std::fabs(static_cast<double>(length) - std::sqrt(static_cast<double>(x) * static_cast<double>(x) + static_cast<double>(y) * static_cast<double>(y))) <= 1.0 + len * 2e-7);
       if (result > PI) {
         result -= 2.0 * PI;
       }
