@@ -1,11 +1,24 @@
-# An SVG Renderer for Embedded Systems
+# svgin - SVG in embedded systems
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Standard](https://img.shields.io/badge/c%2B%2B-11-blue.svg)](https://en.wikipedia.org/wiki/C%2B%2B11)
+[![Release](https://img.shields.io/github/v/tag/mpaland/svgin?label=release&sort=semver)](https://github.com/mpaland/svgin/tags)
+[![CI](https://github.com/mpaland/svgin/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/mpaland/svgin/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/mpaland/svgin/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/mpaland/svgin/actions/workflows/codeql.yml)
+[![C++11](https://img.shields.io/badge/C%2B%2B-11-blue.svg?logo=cplusplus)](https://en.cppreference.com/w/cpp/11)
+[![Header only](https://img.shields.io/badge/header--only-yes-brightgreen.svg)](#highlights-and-design-goals)
+[![No heap](https://img.shields.io/badge/heap-none-brightgreen.svg)](#highlights-and-design-goals)
+[![No float](https://img.shields.io/badge/float-none-brightgreen.svg)](#highlights-and-design-goals)
+[![Code size](https://img.shields.io/badge/code-from%204%20KB-brightgreen.svg)](#a-small-renderer)
+[![W3C SVG Tiny 1.2](https://img.shields.io/badge/W3C%20test%20suite-110%2F110-brightgreen.svg)](doc/conformance.md)
+[![Compilers](https://img.shields.io/badge/compilers-MSVC%20%7C%20GCC%20%7C%20Clang-informational.svg)](.github/workflows/ci.yml)
+[![Last commit](https://img.shields.io/github/last-commit/mpaland/svgin.svg)](https://github.com/mpaland/svgin/commits/master)
+[![Stars](https://img.shields.io/github/stars/mpaland/svgin.svg?style=social)](https://github.com/mpaland/svgin/stargazers)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`svg.h` is a renderer for the static and secure subset of [SVG Tiny 1.2](https://www.w3.org/TR/SVGTiny12/) in a single
-C++11 header. It is made for microcontrollers: icons, symbols and graphics of a user interface are rendered directly
-out of the flash memory to any display, with a few hundred bytes of RAM.
+### An SVG renderer for microcontrollers: icons and graphics straight out of the flash to any display - one C++11 header, no heap, no float, from 4 KB of code
+
+**svgin** is a renderer for the static and secure subset of [SVG Tiny 1.2](https://www.w3.org/TR/SVGTiny12/) in the
+single header `svg.h`. Icons, symbols and graphics of a user interface are rendered directly out of the flash memory,
+with a few hundred bytes of RAM.
 
 
 ## Highlights and Design Goals
@@ -195,4 +208,4 @@ ctest --test-dir build
 
 ## License
 
-svg.h is written by Marco Paland and licensed under the [MIT license](LICENSE).
+svgin is written by Marco Paland and licensed under the [MIT license](LICENSE).
