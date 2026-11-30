@@ -121,6 +121,8 @@ jobs:
             options: ""
           - name: icon profile
             options: -DSVG_PROFILE_ICON=ON
+          - name: micro profile
+            options: -DSVG_PROFILE_MICRO=ON
     env:
       CC: clang
       CXX: clang++
