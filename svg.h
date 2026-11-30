@@ -257,6 +257,55 @@ public:
 
 
   /**
+   * Draw a line with a width of one pixel
+   * This is an optional native shape of the output, like circle() and disc(). Native shapes are used instead of
+   * the rasterizer of the renderer for elements which fit to them, if they are enabled by renderer::native_shapes().
+   * They are positioned on whole pixels and their anti aliasing is the matter of the output
+   * \param x0 Start X coordinate, included in the line
+   * \param y0 Start Y coordinate
+   * \param x1 End X coordinate, included in the line
+   * \param y1 End Y coordinate
+   * \param color Color of the line in ARGB format
+   * \return True if the line is drawn, false to let the renderer draw it
+   */
+  virtual bool line(std::int16_t x0, std::int16_t y0, std::int16_t x1, std::int16_t y1, color_type color)
+  {
+    (void)x0; (void)y0; (void)x1; (void)y1; (void)color;
+    return false;
+  }
+
+
+  /**
+   * Draw a circle with a line width of one pixel, an optional native shape
+   * \param x X coordinate of the center
+   * \param y Y coordinate of the center
+   * \param radius Radius in pixel
+   * \param color Color of the circle in ARGB format
+   * \return True if the circle is drawn, false to let the renderer draw it
+   */
+  virtual bool circle(std::int16_t x, std::int16_t y, std::uint16_t radius, color_type color)
+  {
+    (void)x; (void)y; (void)radius; (void)color;
+    return false;
+  }
+
+
+  /**
+   * Draw a disc (filled circle), an optional native shape
+   * \param x X coordinate of the center
+   * \param y Y coordinate of the center
+   * \param radius Radius in pixel
+   * \param color Color of the disc in ARGB format
+   * \return True if the disc is drawn, false to let the renderer draw it
+   */
+  virtual bool disc(std::int16_t x, std::int16_t y, std::uint16_t radius, color_type color)
+  {
+    (void)x; (void)y; (void)radius; (void)color;
+    return false;
+  }
+
+
+  /**
    * Progress of the rendering, called before every element is rendered
    * This is the place to trigger a watchdog or to limit the rendering time
    * \return True to continue, false to abort the rendering
@@ -813,6 +862,16 @@ public:
     }
 #endif
     return (color_ >> 24U) != 0U;
+  }
+
+
+  /**
+   * Get the solid color
+   * \return Color in ARGB format, its alpha includes the opacity
+   */
+  inline color_type color() const
+  {
+    return color_;
   }
 
 
@@ -4055,6 +4114,7 @@ class document
   color_type    back_;        // viewport fill, alpha 0 for none
   rect_type     view_;        // viewport in device pixel
   result_type   result_;      // result of the rendering
+  bool          native_;      // native shapes of the output are used
   std::uint16_t skipped_;     // number of elements which are left out
 
 
@@ -4851,6 +4911,92 @@ class document
 
 
   /**
+   * Draw a rectangle as box of the output, if all its edges are on the pixel grid: this needs no rasterizer
+   * and no memory, and the result is the same
+   * \param st State of the element
+   * \param sh Geometry of the element
+   * \return True if the rectangle is drawn
+   */
+  bool box(const state_type& st, const shape_type& sh)
+  {
+    const matrix_type& m = st.matrix;
+    if ((sh.kind != el_rect) || (sh.given & 0x30U) || (m.b != 0) || (m.c != 0)) {
+      return false;
+    }
+    const point_type p = matrix_map(m, sh.v[0], sh.v[1]);
+    const point_type q = matrix_map(m, fix_add(sh.v[0], sh.v[2]), fix_add(sh.v[1], sh.v[3]));
+    if ((p.x | p.y | q.x | q.y) & 63) {
+      return false;
+    }
+    std::int32_t clip[4];
+    ras_.window(clip);
+    const std::int32_t l = p.x < q.x ? p.x : q.x, r = p.x < q.x ? q.x : p.x;
+    const std::int32_t t = p.y < q.y ? p.y : q.y, b = p.y < q.y ? q.y : p.y;
+    const rect_type area = { static_cast<std::int16_t>((l > clip[0] ? l : clip[0]) / 64), static_cast<std::int16_t>((t > clip[1] ? t : clip[1]) / 64),
+                             static_cast<std::int16_t>((r < clip[2] ? r : clip[2]) / 64), static_cast<std::int16_t>((b < clip[3] ? b : clip[3]) / 64) };
+    if ((area.right > area.left) && (area.bottom > area.top)) {
+      (void)work_.spend(static_cast<std::uint32_t>(area.right - area.left) * static_cast<std::uint32_t>(area.bottom - area.top));
+      paint_.box(area);
+    }
+    return true;
+  }
+
+
+  /**
+   * Draw a shape as native shape of the output: a line, a circle or a disc
+   * \param st State of the element
+   * \param sh Geometry of the element
+   * \param stroke Parameters of the stroke, nullptr for the fill
+   * \return True if the shape is drawn by the output
+   */
+  bool native(const state_type& st, const shape_type& sh, const stroke_type* stroke)
+  {
+    const matrix_type& m = st.matrix;
+    const fix_type*    v = sh.v;
+    if (!native_ || !paint_.plain()) {
+      return false;
+    }
+    if (stroke) {
+      // a native outline is one pixel wide and solid
+      const point_type w = matrix_vector(m, stroke->width, stroke->width);
+      const std::int32_t width = stroke->fixed ? stroke->width >> 10U : (abs32(w.x) > abs32(w.y) ? abs32(w.x) : abs32(w.y));
+      if (stroke->dashes || (width > 96)) {
+        return false;
+      }
+    }
+    std::int32_t clip[4];
+    ras_.window(clip);
+    if ((sh.kind == el_line) && stroke) {
+      const point_type p = matrix_map(m, v[0], v[1]);
+      const point_type q = matrix_map(m, v[2], v[3]);
+      // native shapes are not clipped
+      if ((p.x < clip[0]) || (p.x >= clip[2]) || (p.y < clip[1]) || (p.y >= clip[3]) ||
+          (q.x < clip[0]) || (q.x >= clip[2]) || (q.y < clip[1]) || (q.y >= clip[3])) {
+        return false;
+      }
+      return paint_.out().line(static_cast<std::int16_t>(p.x >> 6U), static_cast<std::int16_t>(p.y >> 6U),
+                               static_cast<std::int16_t>(q.x >> 6U), static_cast<std::int16_t>(q.y >> 6U), paint_.color());
+    }
+    const bool circle = (sh.kind == el_circle) || ((sh.kind == el_ellipse) && (v[4] == v[5]));
+    // a circle stays a circle with a rotation and a uniform scale only
+    if (circle && (((m.a == m.d) && (m.b == -m.c)) || ((m.a == -m.d) && (m.b == m.c)))) {
+      const fix_type   r = sh.kind == el_circle ? v[2] : v[4];
+      const point_type c = matrix_map(m, v[0], v[1]);
+      const point_type e = matrix_vector(m, r, 0);
+      const std::int32_t radius = static_cast<std::int32_t>(isqrt64(static_cast<std::uint64_t>(static_cast<std::int64_t>(e.x) * e.x + static_cast<std::int64_t>(e.y) * e.y)));
+      if ((c.x - radius < clip[0]) || (c.x + radius >= clip[2]) || (c.y - radius < clip[1]) || (c.y + radius >= clip[3]) || (radius >= 65535 * 64)) {
+        return false;
+      }
+      const std::int16_t  x = static_cast<std::int16_t>(c.x >> 6U);
+      const std::int16_t  y = static_cast<std::int16_t>(c.y >> 6U);
+      const std::uint16_t n = static_cast<std::uint16_t>((radius + 32) >> 6U);
+      return stroke ? paint_.out().circle(x, y, n, paint_.color()) : paint_.out().disc(x, y, n, paint_.color());
+    }
+    return false;
+  }
+
+
+  /**
    * Render a shape
    * \param st State of the element
    * \param sh Geometry of the element
@@ -4864,7 +5010,7 @@ class document
         ((sh.kind == el_ellipse) && ((v[4] <= 0) || (v[5] <= 0)))) {
       return;
     }
-    if ((sh.kind != el_line) && setup(st, sh, st.fill, st.fill_current, st.fill_opacity)) {
+    if ((sh.kind != el_line) && setup(st, sh, st.fill, st.fill_current, st.fill_opacity) && !box(st, sh) && !native(st, sh, nullptr)) {
       fill(st, sh, nullptr);
     }
 #ifdef SVG_SUPPORT_STROKE
@@ -4901,7 +5047,7 @@ class document
         }
       }
 #endif
-      if (setup(st, sh, st.stroke, st.stroke_current, opacity)) {
+      if (setup(st, sh, st.stroke, st.stroke_current, opacity) && !native(st, sh, &s)) {
         fill(st, sh, &s);
       }
     }
@@ -5061,8 +5207,9 @@ public:
    * \param out Output
    * \param ram RAM buffer
    * \param size Size of the RAM buffer in bytes
+   * \param native True to use the native shapes of the output
    */
-  document(output& out, void* ram, std::size_t size)
+  document(output& out, void* ram, std::size_t size, bool native)
     : work_()
     , paint_(out)
     , ras_(paint_, work_)
@@ -5095,6 +5242,7 @@ public:
     , back_(0U)
     , view_()
     , result_(complete)
+    , native_(native)
     , skipped_(0U)
   {
     // the buffer is used in units of the alignment of a state
@@ -5408,6 +5556,7 @@ class renderer
   void*         ram_;       // RAM buffer
   std::size_t   size_;      // size of the RAM buffer in bytes
   std::uint16_t skipped_;   // number of elements which were left out by the last rendering
+  bool          native_;    // native shapes of the output are used
 
 public:
 
@@ -5423,6 +5572,7 @@ public:
     , ram_(ram)
     , size_(ram_size)
     , skipped_(0U)
+    , native_(false)
   { }
 
 
@@ -5435,7 +5585,7 @@ public:
    */
   result_type info(const char* doc, std::size_t len, info_type& info)
   {
-    detail::document d(out_, nullptr, 0U);
+    detail::document d(out_, nullptr, 0U, false);
     info.width = info.height = 0U;
     if (d.open(doc, len)) {
       d.info(info);
@@ -5456,7 +5606,7 @@ public:
    */
   result_type render(const char* doc, std::size_t len, std::int16_t x, std::int16_t y, scale_type scale = scale_one, const rect_type* clip = nullptr)
   {
-    detail::document d(out_, ram_, size_);
+    detail::document d(out_, ram_, size_, native_);
     if (d.open(doc, len)) {
       d.render(x, y, scale, clip);
     }
@@ -5476,12 +5626,24 @@ public:
    */
   result_type render(const char* doc, std::size_t len, const rect_type& target, const rect_type* clip = nullptr)
   {
-    detail::document d(out_, ram_, size_);
+    detail::document d(out_, ram_, size_, native_);
     if (d.open(doc, len)) {
       d.render(target, clip);
     }
     skipped_ = d.skipped();
     return d.result();
+  }
+
+
+  /**
+   * Enable the native shapes of the output: line(), circle() and disc()
+   * Lines, circles and discs which fit to a native shape are offered to the output, see output::line().
+   * Without native shapes all outputs get exactly the same pixels, this is the default
+   * \param enable True to use native shapes
+   */
+  inline void native_shapes(bool enable = true)
+  {
+    native_ = enable;
   }
 
 

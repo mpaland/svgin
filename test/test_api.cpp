@@ -28,6 +28,8 @@
 
 #include "test_common.hpp"
 
+#include <cstdio>
+
 using test::svg_doc;
 
 
@@ -510,4 +512,184 @@ TEST_CASE("abort of a rendering", "[api]")
     CAPTURE(n);
     CHECK(cv.alpha_sum() == static_cast<unsigned>(n < 4 ? n - 1 : n - 2) * 100U * 255U);
   }
+}
+
+
+namespace {
+
+// output with native shapes, the calls are recorded
+class native : public test::canvas_native
+{
+public:
+  std::string log;
+  bool        accept;
+
+  native(int w, int h)
+    : test::canvas_native(w, h)
+    , accept(true)
+  { }
+
+  static std::string hex(svg::color_type color)
+  {
+    char text[12];
+    std::snprintf(text, sizeof(text), "%08X", static_cast<unsigned>(color));
+    return text;
+  }
+
+  virtual bool line(std::int16_t x0, std::int16_t y0, std::int16_t x1, std::int16_t y1, svg::color_type color) override
+  {
+    log += "line " + std::to_string(x0) + "," + std::to_string(y0) + " " + std::to_string(x1) + "," + std::to_string(y1) + " " + hex(color) + ";";
+    return accept;
+  }
+
+  virtual bool circle(std::int16_t x, std::int16_t y, std::uint16_t radius, svg::color_type color) override
+  {
+    log += "circle " + std::to_string(x) + "," + std::to_string(y) + " " + std::to_string(radius) + " " + hex(color) + ";";
+    return accept;
+  }
+
+  virtual bool disc(std::int16_t x, std::int16_t y, std::uint16_t radius, svg::color_type color) override
+  {
+    log += "disc " + std::to_string(x) + "," + std::to_string(y) + " " + std::to_string(radius) + " " + hex(color) + ";";
+    return accept;
+  }
+};
+
+
+// render a document into the whole output with or without native shapes
+svg::result_type draw_native(native& out, const std::string& doc, bool enable, svg::scale_type scale = svg::scale_one, const svg::rect_type* clip = nullptr)
+{
+  std::vector<std::uint8_t> mem(65536U);
+  svg::renderer renderer(out, mem.data(), mem.size());
+  renderer.native_shapes(enable);
+  return renderer.render(doc.data(), doc.size(), 0, 0, scale, clip);
+}
+
+} // namespace
+
+
+TEST_CASE("native shapes", "[api]")
+{
+  const std::string doc = svg_doc(100, 100,
+    "<line x1='10.5' y1='20.5' x2='80.5' y2='30.5' stroke='red'/>"
+    "<circle cx='50.5' cy='50.5' r='20' fill='blue'/>"
+    "<circle cx='30.5' cy='70.5' r='10' fill='none' stroke='lime'/>"
+    "<ellipse cx='70.5' cy='70.5' rx='8' ry='8' fill='red' fill-opacity='0.5'/>"
+    "<g transform='translate(20,0)'><circle cx='10.5' cy='10.5' r='4' fill='black' stroke='white' stroke-width='0.5'/></g>");
+  const char* const expected =
+    "line 10,20 80,30 FFFF0000;disc 50,50 20 FF0000FF;circle 30,70 10 FF00FF00;disc 70,70 8 80FF0000;disc 30,10 4 FF000000;circle 30,10 4 FFFFFFFF;";
+
+  // not used by default: every output gets the same pixels
+  native off(100, 100);
+  CHECK(draw_native(off, doc, false) == svg::complete);
+  CHECK(off.log.empty());
+  CHECK(off.alpha(50, 50) == 255U);
+
+  // the shapes are drawn by the output
+  native on(100, 100);
+  CHECK(draw_native(on, doc, true) == svg::complete);
+  CHECK(on.log == expected);
+  CHECK(on.pixels == 0U);
+  CHECK(on.spans == 0U);
+
+  // an output which does not draw them: the renderer does, with the same pixels as without native shapes
+  native refuse(100, 100);
+  refuse.accept = false;
+  CHECK(draw_native(refuse, doc, true) == svg::complete);
+  CHECK(refuse.log == expected);
+  CHECK(refuse.crc() == off.crc());
+
+  // the scale is applied to position and radius
+  native twice(200, 200);
+  CHECK(draw_native(twice, doc, true, svg::scale(2U, 1U)) == svg::complete);
+  CHECK(twice.log.find("disc 101,101 40 FF0000FF;") != std::string::npos);
+  // the line is two pixel wide now, this is no native line
+  CHECK(twice.log.find("line") == std::string::npos);
+
+  // not a native shape: wide or dashed strokes, gradients, ellipses, a skew, a not uniform scale
+  const std::string other = svg_doc(100, 100,
+    "<linearGradient id='g'><stop offset='0' stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient>"
+    "<line x1='10' y1='20' x2='80' y2='30' stroke='red' stroke-width='3'/>"
+    "<line x1='10' y1='40' x2='80' y2='40' stroke='red' stroke-dasharray='4 2'/>"
+    "<line x1='10' y1='50' x2='80' y2='50' stroke='url(#g)'/>"
+    "<circle cx='50' cy='50' r='20' fill='url(#g)'/>"
+    "<ellipse cx='50' cy='50' rx='20' ry='10' fill='blue'/>"
+    "<circle cx='50' cy='50' r='10' fill='blue' transform='skewX(20)'/>"
+    "<circle cx='20' cy='20' r='10' fill='blue' transform='scale(2,1)'/>"
+    "<circle cx='50' cy='50' r='10' fill='none' stroke='blue' stroke-width='4'/>"
+    "<polyline points='10,10 20,20' stroke='red'/><path d='M10 10 L20 20' stroke='red'/>");
+  native none(100, 100);
+  CHECK(draw_native(none, other, true) == svg::complete);
+  CHECK(none.log.empty());
+  CHECK(none.spans > 0U);
+
+  // a native shape is not clipped by the output: it is used only if it is inside of the clipping completely
+  const svg::rect_type clip = { 0, 0, 60, 60 };
+  native clipped(100, 100);
+  CHECK(draw_native(clipped, doc, true, svg::scale_one, &clip) == svg::complete);
+  CHECK(clipped.log == "disc 30,10 4 FF000000;circle 30,10 4 FFFFFFFF;");
+  CHECK(clipped.outside == 0U);
+  CHECK(clipped.alpha(50, 50) == 255U);
+  CHECK(clipped.alpha(60, 50) == 0U);
+
+  // a rotation keeps a circle
+  native rotated(100, 100);
+  CHECK(draw_native(rotated, svg_doc(100, 100, "<circle cx='20.5' cy='0.5' r='10' fill='red' transform='translate(50,50) rotate(90)'/>"), true) == svg::complete);
+  CHECK(rotated.log == "disc 49,70 10 FFFF0000;");
+}
+
+
+TEST_CASE("boxes", "[api]")
+{
+  // rectangles on the pixel grid are boxes of the output
+  const std::string doc = svg_doc(64, 64,
+    "<rect x='0' y='0' width='64' height='64' fill='white'/>"
+    "<rect x='4' y='4' width='20' height='10' fill='red'/>"
+    "<g transform='translate(30,4) scale(2)'><rect x='0' y='0' width='10' height='5' fill='blue' fill-opacity='0.5'/></g>"
+    "<rect x='-10' y='40' width='200' height='8' fill='green'/>");
+  test::canvas_native out(64, 64);
+  test::canvas        pixels(64, 64);
+  CHECK(test::draw(out, doc) == svg::complete);
+  CHECK(test::draw(pixels, doc) == svg::complete);
+  CHECK(out.boxes == 4U);
+  CHECK(out.spans == 0U);
+  CHECK(out.pixels == 0U);
+  CHECK(out.outside == 0U);
+  CHECK(out.crc() == pixels.crc());
+  CHECK(out.at(4, 4) == RED);
+  CHECK(out.at(23, 13) == RED);
+  CHECK(out.at(24, 14) == 0xFFFFFFFFU);
+  CHECK(out.at(63, 47) == GREEN);
+
+  // they need no memory at all, but the group needs memory for its state
+  test::canvas_native none(64, 64);
+  CHECK(test::draw(none, doc, 0U) == svg::limit_ram);
+  CHECK(none.boxes == 3U);
+  CHECK(none.at(4, 4) == RED);
+  CHECK(none.at(63, 47) == GREEN);
+  test::canvas_native some(64, 64);
+  CHECK(test::draw(some, doc, 256U) == svg::complete);
+  CHECK(some.crc() == out.crc());
+
+  // rectangles which are not on the pixel grid, rotated or round are rasterized: the same pixels with every output
+  const std::string other = svg_doc(64, 64,
+    "<rect x='4.5' y='4' width='20' height='10' fill='red'/><rect x='4' y='20' width='20' height='10.25' fill='red'/>"
+    "<rect x='30' y='4' width='20' height='10' rx='2' fill='blue'/><rect x='40' y='30' width='10' height='10' fill='blue' transform='rotate(10)'/>"
+    "<rect x='4' y='40' width='20' height='10' fill='none' stroke='green' stroke-width='2'/>");
+  test::canvas_native raster(64, 64);
+  test::canvas        reference(64, 64);
+  CHECK(test::draw(raster, other) == svg::complete);
+  CHECK(test::draw(reference, other) == svg::complete);
+  CHECK(raster.boxes == 0U);
+  CHECK(raster.crc() == reference.crc());
+  CHECK(raster.alpha(4, 8) == 127U);
+  CHECK(raster.alpha(10, 30) == 63U);
+
+  // a box is the same as the rasterized rectangle: shifted by a quarter pixel and back
+  const std::string shifted = svg_doc(64, 64, "<g transform='translate(0.25,0)'><rect x='3.75' y='4' width='20' height='10' fill='red'/></g>");
+  const std::string direct  = svg_doc(64, 64, "<rect x='4' y='4' width='20' height='10' fill='red'/>");
+  test::canvas_native a(64, 64), b(64, 64);
+  CHECK(test::draw(a, shifted) == svg::complete);
+  CHECK(test::draw(b, direct) == svg::complete);
+  CHECK(a.crc() == b.crc());
 }
