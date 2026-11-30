@@ -50,8 +50,8 @@
 //#define SVG_CFG_ID_CACHE_SIZE         8U
 
 // maximum number of values of a dash array, longer arrays are drawn as solid stroke
-// default: 8
-//#define SVG_CFG_MAX_DASHES            8U
+// default: 12
+//#define SVG_CFG_MAX_DASHES            12U
 
 // work limit of a rendering: how many times every byte of the document may be
 // parsed and every pixel of the target may be covered, rendering stops beyond
@@ -78,31 +78,57 @@
 ///////////////////////////////////////////////////////////////////////////////
 // F E A T U R E S
 //
-// every switch removes the according code
+// every switch removes the according code, see doc/features.md for the sizes
 
-// gradients, they are drawn with the color of their last stop
+// profile for small icons: all switches which are marked with (icon) are set.
+// Paths, basic shapes, groups and transformations with fills and strokes of one
+// color are left, more switches can be set in addition
+//#define SVG_PROFILE_ICON
+
+// (icon) linear and radial gradients, the color behind the reference is painted
 //#define SVG_DISABLE_SUPPORT_GRADIENT
 
-// strokes
+// (icon) solidColor element, the color behind the reference is painted
+//#define SVG_DISABLE_SUPPORT_SOLID_COLOR
+
+// strokes, only fills are rendered
 //#define SVG_DISABLE_SUPPORT_STROKE
 
-// dashed strokes, strokes are solid
+// (icon) dashed strokes, strokes are solid
 //#define SVG_DISABLE_SUPPORT_DASH
 
-// elliptical arc path command, it is drawn as a line
+// elliptical arc path command, an arc is a line
 //#define SVG_DISABLE_SUPPORT_ARC
+
+// basic shapes rect, circle, ellipse, line, polyline and polygon, only paths are rendered
+//#define SVG_DISABLE_SUPPORT_SHAPES
+
+// (icon) native shapes of the output: line(), circle() and disc()
+//#define SVG_DISABLE_SUPPORT_NATIVE_SHAPES
+
+// transform attribute
+//#define SVG_DISABLE_SUPPORT_TRANSFORM
 
 // anti aliasing, pixels are opaque
 //#define SVG_DISABLE_SUPPORT_ANTIALIASING
 
-// style attribute
+// (icon) style attribute
 //#define SVG_DISABLE_SUPPORT_STYLE_ATTR
 
-// extended color keywords, the 16 basic keywords stay
+// (icon) extended color keywords, the 16 basic keywords stay
 //#define SVG_DISABLE_SUPPORT_COLOR_NAMES
 
-// use element
+// (icon) use element
 //#define SVG_DISABLE_SUPPORT_USE
+
+// (icon) conditional processing, a switch element renders its first child
+//#define SVG_DISABLE_SUPPORT_CONDITIONAL
+
+// (icon) units of the document size, the size is taken as pixel
+//#define SVG_DISABLE_SUPPORT_UNITS
+
+// (icon) preserveAspectRatio attribute, a viewBox is fitted and centered
+//#define SVG_DISABLE_SUPPORT_ASPECT_RATIO
 
 
 #endif  // _SVG_CONFIG_H_

@@ -104,28 +104,59 @@
 #endif
 
 
-// support for gradients
-// default: activated
-#ifndef SVG_DISABLE_SUPPORT_GRADIENT
+// profile for small icons: define this to disable all what icons normally don't use, these are the
+// switches below which are marked with 'icon profile: disabled'. Paths, basic shapes, groups and
+// transformations with fills and strokes of one color are left, this is about half of the code.
+// The other switches can be set in addition, like SVG_DISABLE_SUPPORT_STROKE for filled icons
+// default: undefined
+
+
+// support for linear and radial gradients
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_GRADIENT) && !defined(SVG_PROFILE_ICON)
 #define SVG_SUPPORT_GRADIENT
 #endif
 
-// support for strokes
+// support for the solidColor element
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_SOLID_COLOR) && !defined(SVG_PROFILE_ICON)
+#define SVG_SUPPORT_SOLID_COLOR
+#endif
+
+// support for strokes, without it only fills are rendered
 // default: activated
 #ifndef SVG_DISABLE_SUPPORT_STROKE
 #define SVG_SUPPORT_STROKE
 #endif
 
-// support for dashed strokes
-// default: activated
-#if !defined(SVG_DISABLE_SUPPORT_DASH) && defined(SVG_SUPPORT_STROKE)
+// support for dashed strokes, without it all strokes are solid
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_DASH) && !defined(SVG_PROFILE_ICON) && defined(SVG_SUPPORT_STROKE)
 #define SVG_SUPPORT_DASH
 #endif
 
-// support for the elliptical arc path command
+// support for the elliptical arc path command, without it an arc is a line
 // default: activated
 #ifndef SVG_DISABLE_SUPPORT_ARC
 #define SVG_SUPPORT_ARC
+#endif
+
+// support for the basic shapes rect, circle, ellipse, line, polyline and polygon, without it only paths are rendered
+// default: activated
+#ifndef SVG_DISABLE_SUPPORT_SHAPES
+#define SVG_SUPPORT_SHAPES
+#endif
+
+// support for the native shapes of the output: line(), circle() and disc()
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_NATIVE_SHAPES) && !defined(SVG_PROFILE_ICON) && defined(SVG_SUPPORT_SHAPES)
+#define SVG_SUPPORT_NATIVE_SHAPES
+#endif
+
+// support for the transform attribute
+// default: activated
+#ifndef SVG_DISABLE_SUPPORT_TRANSFORM
+#define SVG_SUPPORT_TRANSFORM
 #endif
 
 // support for anti aliasing
@@ -135,21 +166,48 @@
 #endif
 
 // support for the style attribute
-// default: activated
-#ifndef SVG_DISABLE_SUPPORT_STYLE_ATTR
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_STYLE_ATTR) && !defined(SVG_PROFILE_ICON)
 #define SVG_SUPPORT_STYLE_ATTR
 #endif
 
-// support for the extended color keywords
-// default: activated
-#ifndef SVG_DISABLE_SUPPORT_COLOR_NAMES
+// support for the extended color keywords, the 16 basic keywords are always supported
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_COLOR_NAMES) && !defined(SVG_PROFILE_ICON)
 #define SVG_SUPPORT_COLOR_NAMES
 #endif
 
 // support for the use element
-// default: activated
-#ifndef SVG_DISABLE_SUPPORT_USE
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_USE) && !defined(SVG_PROFILE_ICON)
 #define SVG_SUPPORT_USE
+#endif
+
+// support for conditional processing: the switch element and the attributes requiredFeatures, requiredExtensions,
+// requiredFormats, requiredFonts and systemLanguage. Without it a switch element is rendered like a g element
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_CONDITIONAL) && !defined(SVG_PROFILE_ICON)
+#define SVG_SUPPORT_CONDITIONAL
+#endif
+
+// support for the units pt, pc, mm, cm and in of the document size, without it the size is taken as pixel
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_UNITS) && !defined(SVG_PROFILE_ICON)
+#define SVG_SUPPORT_UNITS
+#endif
+
+// support for the preserveAspectRatio attribute, without it a viewBox is always fitted and centered
+// default: activated, icon profile: disabled
+#if !defined(SVG_DISABLE_SUPPORT_ASPECT_RATIO) && !defined(SVG_PROFILE_ICON)
+#define SVG_SUPPORT_ASPECT_RATIO
+#endif
+
+// paint servers and references to elements are compiled if an activated feature needs them
+#if defined(SVG_SUPPORT_GRADIENT) || defined(SVG_SUPPORT_SOLID_COLOR)
+#define SVG_SUPPORT_SERVER
+#endif
+#if defined(SVG_SUPPORT_SERVER) || defined(SVG_SUPPORT_USE)
+#define SVG_SUPPORT_REFERENCE
 #endif
 
 
@@ -580,7 +638,7 @@ struct math
     const bool flip = ((a + 0x40000000U) & 0x80000000U) != 0U;
     c = 0x26DD3B6A;   // 1 / gain
     s = 0;
-    (void)math::cordic(c, s, static_cast<std::int32_t>(flip ? a + 0x80000000U : a), false);
+    (void)cordic(c, s, static_cast<std::int32_t>(flip ? a + 0x80000000U : a), false);
     if (flip) {
       c = -c;
       s = -s;
@@ -612,7 +670,7 @@ struct math
       vx = -vx;
       vy = -vy;
     }
-    const std::uint32_t a = static_cast<std::uint32_t>(math::cordic(vx, vy, 0, true));
+    const std::uint32_t a = static_cast<std::uint32_t>(cordic(vx, vy, 0, true));
     if (length) {
       // the vector is rotated to the x axis and scaled by the CORDIC gain
       const std::int64_t len = (static_cast<std::int64_t>(vx) * 0x26DD3B6A) >> 30U;
@@ -1575,7 +1633,7 @@ struct matrix
   static point_type vector(const matrix_type& m, fix_type x, fix_type y)
   {
     std::int64_t ox, oy;
-    matrix::linear(m, x, y, ox, oy);
+    linear(m, x, y, ox, oy);
     const point_type p = { device(ox), device(oy) };
     return p;
   }
@@ -1591,7 +1649,7 @@ struct matrix
   static point_type map(const matrix_type& m, fix_type x, fix_type y)
   {
     std::int64_t ox, oy;
-    matrix::linear(m, x, y, ox, oy);
+    linear(m, x, y, ox, oy);
     const point_type p = { device(ox + m.e), device(oy + m.f) };
     return p;
   }
@@ -1606,7 +1664,7 @@ struct matrix
   static void translate(matrix_type& m, fix_type x, fix_type y)
   {
     std::int64_t ox, oy;
-    matrix::linear(m, x, y, ox, oy);
+    linear(m, x, y, ox, oy);
     m.e = sat(m.e + ox);
     m.f = sat(m.f + oy);
   }
@@ -1638,7 +1696,7 @@ struct matrix
                               fix_type e, fix_type f)
   {
     // the translation of t is a vector of the old user space
-    matrix::translate(m, e, f);
+    translate(m, e, f);
 
     std::int64_t v[4] = { static_cast<std::int64_t>(m.a) * a + static_cast<std::int64_t>(m.c) * b,
                           static_cast<std::int64_t>(m.b) * a + static_cast<std::int64_t>(m.d) * b,
@@ -1685,7 +1743,7 @@ struct matrix
    */
   static void scale(matrix_type& m, fix_type x, fix_type y)
   {
-    matrix::multiply(m, x, 0, 0, y, 16, 0, 0);
+    multiply(m, x, 0, 0, y, 16, 0, 0);
   }
 
 
@@ -1698,7 +1756,7 @@ struct matrix
   {
     std::int32_t s, c;
     math::sincos(a, s, c);
-    matrix::multiply(m, c, s, -s, c, 30, 0, 0);
+    multiply(m, c, s, -s, c, 30, 0, 0);
   }
 
 
@@ -1714,7 +1772,7 @@ struct matrix
     math::sincos(a, s, c);
     // tangent in 16.16 format, saturated at 90 degree
     const fix_type t = c ? sat(shl(s, 16U) / c) : (s < 0 ? -FIX_MAX : FIX_MAX);
-    matrix::multiply(m, FIX_ONE, y ? t : 0, y ? 0 : t, FIX_ONE, 16, 0, 0);
+    multiply(m, FIX_ONE, y ? t : 0, y ? 0 : t, FIX_ONE, 16, 0, 0);
   }
 };
 
@@ -2565,18 +2623,19 @@ class tracer
 
 
   /**
-   * Trace a quarter of an axis aligned ellipse from the actual point
+   * Trace a part of an axis aligned ellipse from the actual point
    * \param cx Center in user space
    * \param cy Center in user space
    * \param rx X radius
    * \param ry Y radius
    * \param start Binary angle of the actual point
+   * \param quarters Number of quarters of the ellipse
    * \param x End point in user space
    * \param y End point in user space
    */
-  inline void quarter(fix_type cx, fix_type cy, fix_type rx, fix_type ry, std::uint32_t start, fix_type x, fix_type y)
+  void turn(fix_type cx, fix_type cy, fix_type rx, fix_type ry, std::uint32_t start, std::uint32_t quarters, fix_type x, fix_type y)
   {
-    arc(space(cx, cy), vector(rx, 0), vector(0, ry), start, 0x40000000LL, space(x, y));
+    arc(space(cx, cy), vector(rx, 0), vector(0, ry), start, static_cast<std::int64_t>(quarters) << 30U, space(x, y));
   }
 
 public:
@@ -2961,13 +3020,13 @@ public:
       const fix_type yt = fix_add(y, ry), yb = fix_sub(b, ry);
       move_to(xl, y);
       line_to(xr, y);
-      quarter(xr, yt, rx, ry, 0xC0000000U, r, yt);
+      turn(xr, yt, rx, ry, 0xC0000000U, 1U, r, yt);
       line_to(r, yb);
-      quarter(xr, yb, rx, ry, 0x00000000U, xr, b);
+      turn(xr, yb, rx, ry, 0x00000000U, 1U, xr, b);
       line_to(xl, b);
-      quarter(xl, yb, rx, ry, 0x40000000U, x, yb);
+      turn(xl, yb, rx, ry, 0x40000000U, 1U, x, yb);
       line_to(x, yt);
-      quarter(xl, yt, rx, ry, 0x80000000U, xl, y);
+      turn(xl, yt, rx, ry, 0x80000000U, 1U, xl, y);
     }
     close();
   }
@@ -2982,8 +3041,9 @@ public:
    */
   void ellipse(fix_type cx, fix_type cy, fix_type rx, fix_type ry)
   {
-    move_to(fix_add(cx, rx), cy);
-    arc(space(cx, cy), vector(rx, 0), vector(0, ry), 0U, 1LL << 32U, sfirst_);
+    const fix_type x = fix_add(cx, rx);
+    move_to(x, cy);
+    turn(cx, cy, rx, ry, 0U, 4U, x, cy);
     close();
   }
 };
@@ -3516,12 +3576,12 @@ struct parse
     for (; n < count; ++n) {
       const char* s = p;
       if (n) {
-        parse::separator(s, end);
+        separator(s, end);
       }
       else {
-        parse::space(s, end);
+        space(s, end);
       }
-      if (!parse::number(s, end, values[n])) {
+      if (!number(s, end, values[n])) {
         break;
       }
       p = s;
@@ -3540,11 +3600,12 @@ struct parse
    */
   static bool length(const char*& p, const char* end, fix_type& value, bool& percent)
   {
-    parse::space(p, end);
-    if (!parse::number(p, end, value)) {
+    space(p, end);
+    if (!number(p, end, value)) {
       return false;
     }
     percent = (p < end) && (*p == '%');
+#ifdef SVG_SUPPORT_UNITS
     if (end - p >= 2) {
       // units per inch in 16.16 format, 0 for pixel
       const slice_type unit = { p, p + 2 };
@@ -3554,6 +3615,7 @@ struct parse
         value = sat(static_cast<std::int64_t>(value) * (SVG_CFG_DPI * FIX_ONE) / per);
       }
     }
+#endif
     return true;
   }
 
@@ -3666,18 +3728,18 @@ struct parse
       return true;
     }
     const slice_type func = { s.begin, s.end - s.begin >= 4 ? s.begin + 4 : s.end };
-    if (parse::compare(func, "rgb(") == 0) {
+    if (compare(func, "rgb(") == 0) {
       const char* p = s.begin + 4;
       std::uint32_t v = 0U;
       for (std::uint32_t i = 0U; i < 3U; ++i) {
         fix_type c;
         if (i) {
-          parse::separator(p, s.end);
+          separator(p, s.end);
         }
         else {
-          parse::space(p, s.end);
+          space(p, s.end);
         }
-        if (!parse::number(p, s.end, c)) {
+        if (!number(p, s.end, c)) {
           return false;
         }
         if ((p < s.end) && (*p == '%')) {
@@ -3688,7 +3750,7 @@ struct parse
         c = c < 0 ? 0 : (c > 255 * FIX_ONE ? 255 * FIX_ONE : c);
         v = (v << 8U) | static_cast<std::uint32_t>((c + FIX_ONE / 2) >> 16U);
       }
-      parse::space(p, s.end);
+      space(p, s.end);
       if ((p + 1 != s.end) || (*p != ')')) {
         return false;
       }
@@ -3699,7 +3761,7 @@ struct parse
     std::uint32_t lo = 0U, hi = sizeof(KEYWORD) / sizeof(KEYWORD[0]);
     while (lo < hi) {
       const std::uint32_t mid = (lo + hi) / 2U;
-      const std::int32_t  c   = parse::compare(s, KEYWORD[mid].name);
+      const std::int32_t  c   = compare(s, KEYWORD[mid].name);
       if (c == 0) {
         color = 0xFF000000U | KEYWORD[mid].color;
         return true;
@@ -3726,7 +3788,7 @@ struct parse
     matrix_type t = m;
     const char* p = s.begin;
     for (;;) {
-      parse::separator(p, s.end);
+      separator(p, s.end);
       if (p >= s.end) {
         m = t;
         return true;
@@ -3736,14 +3798,14 @@ struct parse
         ++p;
       }
       name.end = p;
-      parse::space(p, s.end);
+      space(p, s.end);
       if ((p >= s.end) || (*p != '(')) {
         return false;
       }
       ++p;
       fix_type v[6];
-      const std::uint32_t n = parse::numbers(p, s.end, v, 6U);
-      parse::space(p, s.end);
+      const std::uint32_t n = numbers(p, s.end, v, 6U);
+      space(p, s.end);
       if ((p >= s.end) || (*p != ')')) {
         return false;
       }
@@ -3791,7 +3853,7 @@ struct parse
     fix_type cx = 0, cy = 0;        // last control point
     char     cmd = 0, last = 0;
     for (;;) {
-      parse::separator(p, s.end);
+      separator(p, s.end);
       if (p >= s.end) {
         return true;
       }
@@ -3822,14 +3884,14 @@ struct parse
       }
       else if (c == 'A') {
         // the flags are single digits which need no separator
-        bool ok = parse::numbers(p, s.end, v, 3U) == 3U;
+        bool ok = numbers(p, s.end, v, 3U) == 3U;
         for (std::uint32_t i = 3U; ok && (i < 5U); ++i) {
-          parse::separator(p, s.end);
+          separator(p, s.end);
           ok   = (p < s.end) && ((*p == '0') || (*p == '1'));
           v[i] = ok ? *p++ - '0' : 0;
         }
-        parse::separator(p, s.end);
-        if (!ok || (parse::numbers(p, s.end, v + 5, 2U) != 2U)) {
+        separator(p, s.end);
+        if (!ok || (numbers(p, s.end, v + 5, 2U) != 2U)) {
           return false;
         }
         const fix_type ex = rel ? fix_add(x, v[5]) : v[5];
@@ -3841,7 +3903,7 @@ struct parse
       else {
         const std::uint32_t n = (c == 'M') || (c == 'L') || (c == 'T') ? 2U : ((c == 'H') || (c == 'V') ? 1U :
                                 ((c == 'C') ? 6U : ((c == 'S') || (c == 'Q') ? 4U : 0U)));
-        if ((n == 0U) || (parse::numbers(p, s.end, v, n) != n)) {
+        if ((n == 0U) || (numbers(p, s.end, v, n) != n)) {
           return false;
         }
         if (rel) {
@@ -3921,11 +3983,11 @@ struct parse
     const char* p = s.begin;
     fix_type v[2];
     for (std::uint32_t n = 0U; ; n = 1U) {
-      parse::separator(p, s.end);
+      separator(p, s.end);
       if (p >= s.end) {
         break;
       }
-      if (parse::numbers(p, s.end, v, 2U) != 2U) {
+      if (numbers(p, s.end, v, 2U) != 2U) {
         return false;
       }
       if (n) {
@@ -4009,15 +4071,22 @@ struct names
   static std::uint32_t element(slice_type name)
   {
     static const name_type NAME[] = {
-      { "path", el_path }, { "g", el_g }, { "rect", el_rect }, { "circle", el_circle }, { "use", el_use },
-      { "polygon", el_polygon }, { "line", el_line }, { "ellipse", el_ellipse }, { "polyline", el_polyline },
-      { "defs", el_defs }, { "stop", el_stop }, { "linearGradient", el_linear }, { "radialGradient", el_radial },
-      { "solidColor", el_solid }, { "svg", el_svg }, { "a", el_a }, { "switch", el_switch }
+      { "path", el_path }, { "g", el_g }, { "svg", el_svg }, { "defs", el_defs }, { "use", el_use }, { "a", el_a }, { "switch", el_switch },
+#ifdef SVG_SUPPORT_SHAPES
+      { "rect", el_rect }, { "circle", el_circle }, { "polygon", el_polygon }, { "line", el_line }, { "ellipse", el_ellipse },
+      { "polyline", el_polyline },
+#endif
+#ifdef SVG_SUPPORT_GRADIENT
+      { "stop", el_stop }, { "linearGradient", el_linear }, { "radialGradient", el_radial },
+#endif
+#ifdef SVG_SUPPORT_SOLID_COLOR
+      { "solidColor", el_solid },
+#endif
     };
     if ((name.end - name.begin > 4) && (name.begin[0] == 's') && (name.begin[1] == 'v') && (name.begin[2] == 'g') && (name.begin[3] == ':')) {
       name.begin += 4;
     }
-    return names::lookup(name, NAME, sizeof(NAME) / sizeof(NAME[0]));
+    return lookup(name, NAME, sizeof(NAME) / sizeof(NAME[0]));
   }
 
 
@@ -4029,22 +4098,35 @@ struct names
   static std::uint32_t attribute(const slice_type& name)
   {
     static const name_type NAME[] = {
-      { "d", at_d }, { "fill", at_fill }, { "stroke", at_stroke }, { "transform", at_transform }, { "x", at_x }, { "y", at_y },
-      { "width", at_width }, { "height", at_height }, { "stroke-width", at_stroke_width }, { "cx", at_cx }, { "cy", at_cy },
-      { "r", at_r }, { "points", at_points }, { "style", at_style }, { "x1", at_x1 }, { "y1", at_y1 }, { "x2", at_x2 },
-      { "y2", at_y2 }, { "rx", at_rx }, { "ry", at_ry }, { "xlink:href", at_href }, { "href", at_href }, { "opacity", at_opacity },
-      { "fill-rule", at_fill_rule }, { "fill-opacity", at_fill_opacity }, { "stroke-linecap", at_stroke_linecap },
-      { "stroke-linejoin", at_stroke_linejoin }, { "stroke-miterlimit", at_stroke_miterlimit },
-      { "stroke-dasharray", at_stroke_dasharray }, { "stroke-dashoffset", at_stroke_dashoffset },
-      { "stroke-opacity", at_stroke_opacity }, { "color", at_color }, { "display", at_display }, { "visibility", at_visibility },
-      { "vector-effect", at_vector_effect }, { "offset", at_offset }, { "stop-color", at_stop_color },
-      { "stop-opacity", at_stop_opacity }, { "gradientUnits", at_units }, { "solid-color", at_solid_color },
-      { "solid-opacity", at_solid_opacity }, { "viewBox", at_viewbox }, { "preserveAspectRatio", at_aspect },
+      { "d", at_d }, { "fill", at_fill }, { "transform", at_transform }, { "x", at_x }, { "y", at_y }, { "width", at_width },
+      { "height", at_height }, { "cx", at_cx }, { "cy", at_cy }, { "r", at_r }, { "points", at_points }, { "style", at_style },
+      { "x1", at_x1 }, { "y1", at_y1 }, { "x2", at_x2 }, { "y2", at_y2 }, { "rx", at_rx }, { "ry", at_ry }, { "opacity", at_opacity },
+      { "fill-rule", at_fill_rule }, { "fill-opacity", at_fill_opacity }, { "color", at_color }, { "display", at_display },
+      { "visibility", at_visibility }, { "viewBox", at_viewbox }, { "preserveAspectRatio", at_aspect },
       { "viewport-fill", at_viewport_fill }, { "viewport-fill-opacity", at_viewport_fill_opacity },
+#ifdef SVG_SUPPORT_STROKE
+      { "stroke", at_stroke }, { "stroke-width", at_stroke_width }, { "stroke-linecap", at_stroke_linecap },
+      { "stroke-linejoin", at_stroke_linejoin }, { "stroke-miterlimit", at_stroke_miterlimit },
+      { "stroke-opacity", at_stroke_opacity }, { "vector-effect", at_vector_effect },
+#endif
+#ifdef SVG_SUPPORT_DASH
+      { "stroke-dasharray", at_stroke_dasharray }, { "stroke-dashoffset", at_stroke_dashoffset },
+#endif
+#ifdef SVG_SUPPORT_USE
+      { "xlink:href", at_href }, { "href", at_href },
+#endif
+#ifdef SVG_SUPPORT_GRADIENT
+      { "offset", at_offset }, { "stop-color", at_stop_color }, { "stop-opacity", at_stop_opacity }, { "gradientUnits", at_units },
+#endif
+#ifdef SVG_SUPPORT_SOLID_COLOR
+      { "solid-color", at_solid_color }, { "solid-opacity", at_solid_opacity },
+#endif
+#ifdef SVG_SUPPORT_CONDITIONAL
       { "requiredFeatures", at_features }, { "requiredExtensions", at_extensions }, { "requiredFormats", at_formats },
-      { "requiredFonts", at_fonts }, { "systemLanguage", at_language }
+      { "requiredFonts", at_fonts }, { "systemLanguage", at_language },
+#endif
     };
-    return names::lookup(name, NAME, sizeof(NAME) / sizeof(NAME[0]));
+    return lookup(name, NAME, sizeof(NAME) / sizeof(NAME[0]));
   }
 };
 
@@ -4054,34 +4136,42 @@ class document
   // paint of a fill or a stroke
   typedef struct tag_paint_type {
     color_type color;     // color, or the color which is used if the reference is not valid, alpha 0 for none
+#ifdef SVG_SUPPORT_SERVER
     slice_type ref;       // id of the referenced paint server, begin is nullptr for a color
+#endif
   } paint_type;
 
   // state of an element: the transformation and the inherited properties
   typedef struct tag_state_type {
     matrix_type  matrix;            // user space to device space
     paint_type   fill;
-    paint_type   stroke;
     color_type   color;             // value of currentColor
+#ifdef SVG_SUPPORT_STROKE
+    paint_type   stroke;
     fix_type     width;             // stroke width
     fix_type     miter;             // miter limit
+#endif
+#ifdef SVG_SUPPORT_DASH
     fix_type     dash_offset;
     slice_type   dash;              // value of the dash array, empty for a solid stroke
+#endif
     const char*  element;           // start tag of the element, to detect a reference to itself
     const char*  resume;            // use element: position behind the element, where the rendering goes on. Else nullptr
-    std::uint8_t fill_opacity;      // opacities, 0 to 255
-    std::uint8_t stroke_opacity;
+    std::uint8_t fill_opacity;      // opacity of the fill, 0 to 255
     std::uint8_t opacity;           // product of the opacity of the element and of all its parents
-    std::uint8_t cap;               // line cap
-    std::uint8_t join;              // line join
     bool         evenodd;           // fill rule
     bool         fill_current;      // fill is currentColor, only while the attributes are read
-    bool         stroke_current;    // stroke is currentColor, only while the attributes are read
     bool         none;              // display is none
     bool         hidden;            // visibility
-    bool         fixed;             // non scaling stroke
     bool         select;            // switch element: only one child is rendered
     bool         chosen;            // switch element: a child is rendered
+#ifdef SVG_SUPPORT_STROKE
+    std::uint8_t stroke_opacity;    // opacity of the stroke, 0 to 255
+    std::uint8_t cap;               // line cap
+    std::uint8_t join;              // line join
+    bool         stroke_current;    // stroke is currentColor, only while the attributes are read
+    bool         fixed;             // non scaling stroke
+#endif
   } state_type;
 
   // geometry of a shape
@@ -4092,11 +4182,13 @@ class document
     std::uint32_t kind;             // element
   } shape_type;
 
+#ifdef SVG_SUPPORT_REFERENCE
   // cached position of an id
   typedef struct tag_entry_type {
     std::uint32_t hash;             // hash of the id, 0 if the entry is not used
     std::uint32_t pos;              // position of the start tag of the element in the document
   } entry_type;
+#endif
 
   budget        work_;        // work limit
   painter       paint_;       // painter
@@ -4108,7 +4200,9 @@ class document
   const char*   body_;        // position behind the start tag of the root element, nullptr if it has no content
   std::uint8_t* low_;         // start of the free RAM buffer: working memory of the rasterizer
   std::uint8_t* high_;        // end of the RAM buffer: the states are stacked from here
+#ifdef SVG_SUPPORT_REFERENCE
   entry_type*   cache_;       // cache of id positions, nullptr if there's no memory for it
+#endif
 #ifdef SVG_SUPPORT_GRADIENT
   color_type*   lut_;         // colors of a gradient, nullptr if not allocated
   const char*   lut_of_;      // gradient element of the colors
@@ -4129,7 +4223,9 @@ class document
   color_type    back_;        // viewport fill, alpha 0 for none
   rect_type     view_;        // viewport in device pixel
   result_type   result_;      // result of the rendering
+#ifdef SVG_SUPPORT_NATIVE_SHAPES
   bool          native_;      // native shapes of the output are used
+#endif
   std::uint16_t skipped_;     // number of elements which are left out
 
 
@@ -4183,37 +4279,43 @@ class document
     if (equal(s, "inherit")) {
       return;
     }
-    const slice_type none = { nullptr, nullptr };
+    slice_type ref = { nullptr, nullptr };
     if ((s.end - s.begin >= 4) && (s.begin[0] == 'u') && (s.begin[1] == 'r') && (s.begin[2] == 'l') && (s.begin[3] == '(')) {
       // reference to a paint server with an optional color, if the reference is not valid
       const char* q = s.begin + 4;
       parse::space(q, s.end);
       q += ((q < s.end) && (*q == '#')) ? 1 : 0;
-      p.ref.begin = q;
+      ref.begin = q;
       while ((q < s.end) && (*q != ')')) {
         ++q;
       }
-      p.ref.end = q;
-      p.ref     = trim(p.ref);
-      s.begin   = q < s.end ? q + 1 : q;
-      s         = trim(s);
-      p.color   = parse::color(s, c) ? c : 0U;
-      current   = equal(s, "currentColor");
+      ref.end = q;
+      ref     = trim(ref);
+      s.begin = q < s.end ? q + 1 : q;
+      s       = trim(s);
+      p.color = parse::color(s, c) ? c : 0U;
+      current = equal(s, "currentColor");
     }
     else if (equal(s, "none")) {
       p.color = 0U;
-      p.ref   = none;
       current = false;
     }
     else if (equal(s, "currentColor")) {
-      p.ref   = none;
       current = true;
     }
     else if (parse::color(s, c)) {
       p.color = c;
-      p.ref   = none;
       current = false;
     }
+    else {
+      return;
+    }
+#ifdef SVG_SUPPORT_SERVER
+    p.ref = ref;
+#else
+    // without paint servers a reference is not valid, its color is used
+    (void)ref;
+#endif
   }
 
 
@@ -4231,6 +4333,8 @@ class document
     return equal(s, a) ? 0U : (equal(s, b) ? 1U : (equal(s, c) ? 2U : other));
   }
 
+
+#ifdef SVG_SUPPORT_CONDITIONAL
 
   /**
    * Check a list of words for a word
@@ -4302,6 +4406,8 @@ class document
     }
   }
 
+#endif  // SVG_SUPPORT_CONDITIONAL
+
 
   /**
    * Set a property
@@ -4313,14 +4419,10 @@ class document
    */
   static bool property(state_type& st, const state_type& parent, std::uint32_t id, slice_type s)
   {
-    fix_type v;
     s = trim(s);
     switch (id) {
       case at_fill :
         paint(st.fill, st.fill_current, s);
-        break;
-      case at_stroke :
-        paint(st.stroke, st.stroke_current, s);
         break;
       case at_color :
         (void)parse::color(s, st.color);
@@ -4331,9 +4433,6 @@ class document
       case at_fill_opacity :
         alpha(s, st.fill_opacity);
         break;
-      case at_stroke_opacity :
-        alpha(s, st.stroke_opacity);
-        break;
       case at_opacity : {
         // the opacity of a group is given to its content
         std::uint8_t a = 255U;
@@ -4341,16 +4440,39 @@ class document
         st.opacity = static_cast<std::uint8_t>((parent.opacity * a + 127U) / 255U);
         break;
       }
+      case at_visibility :
+        st.hidden = equal(s, "visible") ? false : (equal(s, "inherit") ? st.hidden : true);
+        break;
+      case at_display :
+        st.none = equal(s, "none");
+        break;
+#ifdef SVG_SUPPORT_STROKE
+      case at_stroke :
+        paint(st.stroke, st.stroke_current, s);
+        break;
+      case at_stroke_opacity :
+        alpha(s, st.stroke_opacity);
+        break;
       case at_stroke_width :
-        if (scalar(s, v) && (v >= 0)) {
-          st.width = v;
+      case at_stroke_miterlimit : {
+        // a width is not negative, a miter limit is 1 at least
+        fix_type v;
+        if (scalar(s, v) && (v >= (id == at_stroke_width ? 0 : FIX_ONE))) {
+          (id == at_stroke_width ? st.width : st.miter) = v;
         }
         break;
-      case at_stroke_miterlimit :
-        if (scalar(s, v) && (v >= FIX_ONE)) {
-          st.miter = v;
-        }
+      }
+      case at_stroke_linecap :
+        st.cap = choice(s, "butt", "round", "square", st.cap);
         break;
+      case at_stroke_linejoin :
+        st.join = choice(s, "miter", "round", "bevel", st.join);
+        break;
+      case at_vector_effect :
+        st.fixed = equal(s, "non-scaling-stroke") ? true : (equal(s, "inherit") ? parent.fixed : false);
+        break;
+#endif
+#ifdef SVG_SUPPORT_DASH
       case at_stroke_dashoffset :
         (void)scalar(s, st.dash_offset);
         break;
@@ -4362,21 +4484,8 @@ class document
           }
         }
         break;
-      case at_stroke_linecap :
-        st.cap = choice(s, "butt", "round", "square", st.cap);
-        break;
-      case at_stroke_linejoin :
-        st.join = choice(s, "miter", "round", "bevel", st.join);
-        break;
-      case at_visibility :
-        st.hidden = equal(s, "visible") ? false : (equal(s, "inherit") ? st.hidden : true);
-        break;
-      case at_vector_effect :
-        st.fixed = equal(s, "non-scaling-stroke") ? true : (equal(s, "inherit") ? parent.fixed : false);
-        break;
-      case at_display :
-        st.none = equal(s, "none");
-        break;
+#endif
+#ifdef SVG_SUPPORT_CONDITIONAL
       case at_features :
         return features(s);
       case at_extensions :
@@ -4386,6 +4495,7 @@ class document
         return false;
       case at_language :
         return listed(s, SVG_CFG_LANGUAGE, true);
+#endif
       default :
         break;
     }
@@ -4443,10 +4553,12 @@ class document
       st.fill.color   = st.color;
       st.fill_current = false;
     }
+#ifdef SVG_SUPPORT_STROKE
     if (st.stroke_current) {
       st.stroke.color   = st.color;
       st.stroke_current = false;
     }
+#endif
   }
 
 
@@ -4462,9 +4574,10 @@ class document
   {
     // the not inherited properties start with their initial value, the parent is needed for the value inherit
     const state_type& parent = *top_;
-    const bool fixed = st.fixed;
-    st.fixed = false;
     st.none  = false;
+#ifdef SVG_SUPPORT_STROKE
+    st.fixed = false;
+#endif
     bool render = true;
     slice_type name, value;
     slice_type css = { nullptr, nullptr };
@@ -4487,9 +4600,11 @@ class document
           sh->data = value;
         }
       }
+#ifdef SVG_SUPPORT_TRANSFORM
       else if (id == at_transform) {
         (void)parse::transform(value, st.matrix);
       }
+#endif
       else if (id == at_href) {
         if (href) {
           *href = trim(value);
@@ -4497,9 +4612,6 @@ class document
       }
       else if (id == at_style) {
         css = value;
-      }
-      else if (id == at_vector_effect) {
-        st.fixed = equal(trim(value), "inherit") ? fixed : equal(trim(value), "non-scaling-stroke");
       }
       else {
         render = property(st, parent, id, value) && render;
@@ -4514,6 +4626,8 @@ class document
 
   ///////////////////////////////////////////////////////////////////////////////
   // R E F E R E N C E S
+
+#ifdef SVG_SUPPORT_REFERENCE
 
   /**
    * Find the element of an id
@@ -4560,6 +4674,8 @@ class document
     }
     return nullptr;
   }
+
+#endif  // SVG_SUPPORT_REFERENCE
 
 
   /**
@@ -4856,49 +4972,55 @@ class document
     // 0 to 256, combined with the opacity of the groups
     opacity = (opacity * st.opacity * 256U + 32512U) / 65025U;
     color_type c = p.color;
-    if (p.ref.begin) {
-      const char* pos = find(p.ref);
-      if (pos) {
-        xml x(work_);
-        slice_type name, value;
-        x.set(pos, end_);
-        (void)x.next(name);
-        const std::uint32_t kind = names::element(name);
-        if (kind == el_solid) {
-          // solid color: a paint server with one color
-          std::uint8_t a = 255U;
-          c = 0xFF000000U;
-          while (x.attr(name, value)) {
-            const std::uint32_t id = names::attribute(name);
-            if (id == at_solid_color) {
-              if (equal(trim(value), "currentColor")) {
-                server_type ctx;
-                context(pos, ctx);
-                c = ctx.color;
-              }
-              else {
-                (void)parse::color(value, c);
-              }
+#ifdef SVG_SUPPORT_SERVER
+    const char* pos = p.ref.begin ? find(p.ref) : nullptr;
+    if (pos) {
+      xml x(work_);
+      slice_type name;
+      x.set(pos, end_);
+      (void)x.next(name);
+      const std::uint32_t kind = names::element(name);
+#ifdef SVG_SUPPORT_SOLID_COLOR
+      if (kind == el_solid) {
+        // solid color: a paint server with one color
+        std::uint8_t a = 255U;
+        slice_type value;
+        c = 0xFF000000U;
+        while (x.attr(name, value)) {
+          const std::uint32_t id = names::attribute(name);
+          if (id == at_solid_color) {
+            if (equal(trim(value), "currentColor")) {
+              server_type ctx;
+              context(pos, ctx);
+              c = ctx.color;
             }
-            else if (id == at_solid_opacity) {
-              alpha(value, a);
+            else {
+              (void)parse::color(value, c);
             }
           }
-          opacity = (opacity * a + 127U) / 255U;
+          else if (id == at_solid_opacity) {
+            alpha(value, a);
+          }
         }
-#ifdef SVG_SUPPORT_GRADIENT
-        else if ((kind == el_linear) || (kind == el_radial)) {
-          return gradient(x, kind == el_radial, st, sh, opacity, c);
-        }
-#else
-        (void)sh;
-#endif
+        opacity = (opacity * a + 127U) / 255U;
       }
+#endif
+#ifdef SVG_SUPPORT_GRADIENT
+      if ((kind == el_linear) || (kind == el_radial)) {
+        return gradient(x, kind == el_radial, st, sh, opacity, c);
+      }
+#endif
     }
+#endif
+#ifndef SVG_SUPPORT_GRADIENT
+    (void)sh;
+#endif
     paint_.solid(c, opacity);
     return paint_.visible();
   }
 
+
+#ifdef SVG_SUPPORT_SERVER
 
   // properties of a paint server which are given by its parents
   typedef struct tag_server_type {
@@ -4973,6 +5095,8 @@ class document
     }
   }
 
+#endif  // SVG_SUPPORT_SERVER
+
 
   ///////////////////////////////////////////////////////////////////////////////
   // S H A P E S
@@ -4983,6 +5107,7 @@ class document
    */
   void walk(const shape_type& sh)
   {
+#ifdef SVG_SUPPORT_SHAPES
     const fix_type* v = sh.v;
     switch (sh.kind) {
       case el_rect : {
@@ -5011,6 +5136,9 @@ class document
         (void)parse::points(sh.data, tr_, sh.kind == el_polygon);
         break;
     }
+#else
+    (void)parse::path(sh.data, tr_);
+#endif
   }
 
 
@@ -5053,6 +5181,7 @@ class document
    */
   bool box(const state_type& st, const shape_type& sh)
   {
+#ifdef SVG_SUPPORT_SHAPES
     const matrix_type& m = st.matrix;
     if ((sh.kind != el_rect) || (sh.given & 0x30U) || (m.b != 0) || (m.c != 0)) {
       return false;
@@ -5078,6 +5207,10 @@ class document
       paint_.box(area);
     }
     return true;
+#else
+    (void)st; (void)sh;
+    return false;
+#endif
   }
 
 
@@ -5090,6 +5223,7 @@ class document
    */
   bool native(const state_type& st, const shape_type& sh, const stroke_type* stroke)
   {
+#ifdef SVG_SUPPORT_NATIVE_SHAPES
     const matrix_type& m = st.matrix;
     const fix_type*    v = sh.v;
     if (!native_ || !paint_.plain()) {
@@ -5131,6 +5265,9 @@ class document
       const std::uint16_t n = static_cast<std::uint16_t>((radius + 32) >> 6U);
       return stroke ? paint_.out().circle(x, y, n, paint_.color()) : paint_.out().disc(x, y, n, paint_.color());
     }
+#else
+    (void)st; (void)sh; (void)stroke;
+#endif
     return false;
   }
 
@@ -5163,10 +5300,13 @@ class document
    */
   void shape(const state_type& st, const shape_type& sh)
   {
+    if (st.hidden || (matrix::det(st.matrix) == 0)) {
+      return;
+    }
+#ifdef SVG_SUPPORT_SHAPES
     const fix_type* v = sh.v;
     // shapes without a size are not rendered
-    if (st.hidden || (matrix::det(st.matrix) == 0) ||
-        ((sh.kind == el_rect) && ((v[2] <= 0) || (v[3] <= 0))) || ((sh.kind == el_circle) && (v[2] <= 0)) ||
+    if (((sh.kind == el_rect) && ((v[2] <= 0) || (v[3] <= 0))) || ((sh.kind == el_circle) && (v[2] <= 0)) ||
         ((sh.kind == el_ellipse) && ((v[4] <= 0) || (v[5] <= 0)))) {
       return;
     }
@@ -5174,6 +5314,7 @@ class document
       // a polyline with a point list which is not valid is not rendered at all, other than a path
       return;
     }
+#endif
     if ((sh.kind != el_line) && setup(st, sh, st.fill, st.fill_opacity) && !box(st, sh) && !native(st, sh, nullptr)) {
       fill(st, sh, nullptr);
     }
@@ -5182,7 +5323,7 @@ class document
       stroke_type s;
       s.width  = st.width;
       s.miter  = st.miter;
-      s.offset = st.dash_offset;
+      s.offset = 0;
       s.dashes = 0U;
       s.cap    = st.cap;
       s.join   = st.join;
@@ -5192,6 +5333,7 @@ class document
       if (st.dash.begin < st.dash.end) {
         fix_type more;
         const char* p = st.dash.begin;
+        s.offset = st.dash_offset;
         s.dashes = static_cast<std::uint8_t>(parse::numbers(p, st.dash.end, s.dash, SVG_CFG_MAX_DASHES));
         parse::separator(p, st.dash.end);
         if (parse::number(p, st.dash.end, more)) {
@@ -5386,7 +5528,9 @@ public:
     , body_(nullptr)
     , low_(nullptr)
     , high_(nullptr)
+#ifdef SVG_SUPPORT_REFERENCE
     , cache_(nullptr)
+#endif
 #ifdef SVG_SUPPORT_GRADIENT
     , lut_(nullptr)
     , lut_of_(nullptr)
@@ -5407,9 +5551,14 @@ public:
     , back_(0U)
     , view_()
     , result_(complete)
+#ifdef SVG_SUPPORT_NATIVE_SHAPES
     , native_(native)
+#endif
     , skipped_(0U)
   {
+#ifndef SVG_SUPPORT_NATIVE_SHAPES
+    (void)native;
+#endif
     // the buffer is used in units of the alignment of a state
     const std::size_t   align = sizeof(void*) > 4U ? sizeof(void*) : 4U;
     const std::size_t   skew  = (align - (reinterpret_cast<std::uintptr_t>(ram) & (align - 1U))) & (align - 1U);
@@ -5417,6 +5566,7 @@ public:
       low_  = static_cast<std::uint8_t*>(ram) + skew;
       high_ = low_ + ((size - skew) & ~(align - 1U));
     }
+#ifdef SVG_SUPPORT_REFERENCE
     // the cache of the ids takes an eighth of the buffer at most
     if ((SVG_CFG_ID_CACHE_SIZE > 0U) && (static_cast<std::size_t>(high_ - low_) >= 8U * SVG_CFG_ID_CACHE_SIZE * sizeof(entry_type))) {
       cache_ = reinterpret_cast<entry_type*>(low_);
@@ -5425,6 +5575,7 @@ public:
         cache_[i].hash = 0U;
       }
     }
+#endif
   }
 
 
@@ -5447,21 +5598,26 @@ public:
     }
     // initial values of the properties
     matrix::identity(root_.matrix);
+    root_.fill           = paint_type();
     root_.fill.color     = 0xFF000000U;
-    root_.fill.ref.begin = root_.fill.ref.end = nullptr;
-    root_.stroke         = root_.fill;
-    root_.stroke.color   = 0U;
     root_.color          = 0xFF000000U;
-    root_.width          = FIX_ONE;
-    root_.miter          = 4 * FIX_ONE;
-    root_.dash_offset    = 0;
-    root_.dash.begin     = root_.dash.end = nullptr;
     root_.element        = x_.tag();
     root_.resume         = nullptr;
-    root_.fill_opacity   = root_.stroke_opacity = root_.opacity = 255U;
+    root_.fill_opacity   = root_.opacity = 255U;
+    root_.evenodd        = root_.fill_current = root_.none = root_.hidden = root_.select = root_.chosen = false;
+#ifdef SVG_SUPPORT_STROKE
+    root_.stroke         = paint_type();
+    root_.width          = FIX_ONE;
+    root_.miter          = 4 * FIX_ONE;
+    root_.stroke_opacity = 255U;
     root_.cap            = cap_butt;
     root_.join           = join_miter;
-    root_.evenodd        = root_.fill_current = root_.stroke_current = root_.none = root_.hidden = root_.fixed = root_.select = root_.chosen = false;
+    root_.stroke_current = root_.fixed = false;
+#endif
+#ifdef SVG_SUPPORT_DASH
+    root_.dash_offset    = 0;
+    root_.dash.begin     = root_.dash.end = nullptr;
+#endif
     const state_type initial = root_;
     std::uint8_t back_opacity = 255U;
     bool render = true;
@@ -5483,9 +5639,11 @@ public:
       else if (id == at_viewbox) {
         has_box_ = (parse::numbers(p, value.end, box_, 4U) == 4U) && (box_[2] > 0) && (box_[3] > 0);
       }
+#ifdef SVG_SUPPORT_ASPECT_RATIO
       else if (id == at_aspect) {
         aspect(trim(value));
       }
+#endif
       else if (id == at_viewport_fill) {
         back_ = parse::color(value, back_) ? back_ : 0U;
       }
@@ -5590,6 +5748,8 @@ public:
 
 private:
 
+#ifdef SVG_SUPPORT_ASPECT_RATIO
+
   /**
    * Parse the preserveAspectRatio attribute
    * \param s Value
@@ -5612,6 +5772,8 @@ private:
     const slice_type rest = { p, s.end };
     slice_ = equal(trim(rest), "slice");
   }
+
+#endif
 
 
   /**

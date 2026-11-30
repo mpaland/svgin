@@ -11,29 +11,40 @@ endif()
 
 option(SVG_BUILD_TESTS                   "Build the svg test suite"                ${SVG_IS_TOP_LEVEL})
 option(SVG_BUILD_FUZZER                  "Build the svg fuzzer (clang, libFuzzer)" OFF)
+option(SVG_PROFILE_ICON                  "Profile for small icons, see svg.h"      OFF)
 option(SVG_DISABLE_SUPPORT_GRADIENT      "Disable support for gradients"           OFF)
+option(SVG_DISABLE_SUPPORT_SOLID_COLOR   "Disable support for solidColor"          OFF)
 option(SVG_DISABLE_SUPPORT_STROKE        "Disable support for strokes"             OFF)
 option(SVG_DISABLE_SUPPORT_DASH          "Disable support for dashed strokes"      OFF)
 option(SVG_DISABLE_SUPPORT_ARC           "Disable support for elliptical arcs"     OFF)
+option(SVG_DISABLE_SUPPORT_SHAPES        "Disable support for the basic shapes"    OFF)
+option(SVG_DISABLE_SUPPORT_NATIVE_SHAPES "Disable support for native shapes"       OFF)
+option(SVG_DISABLE_SUPPORT_TRANSFORM     "Disable support for transformations"     OFF)
 option(SVG_DISABLE_SUPPORT_ANTIALIASING  "Disable support for antialiasing"        OFF)
 option(SVG_DISABLE_SUPPORT_STYLE_ATTR    "Disable support for the style attribute" OFF)
 option(SVG_DISABLE_SUPPORT_COLOR_NAMES   "Disable support for color names"         OFF)
 option(SVG_DISABLE_SUPPORT_USE           "Disable support for the use element"     OFF)
+option(SVG_DISABLE_SUPPORT_CONDITIONAL   "Disable support for conditional processing" OFF)
+option(SVG_DISABLE_SUPPORT_UNITS         "Disable support for units"               OFF)
+option(SVG_DISABLE_SUPPORT_ASPECT_RATIO  "Disable support for preserveAspectRatio" OFF)
 
-# collect the compiler switches selected above
-set(SVG_DEFINES "")
-foreach(feature GRADIENT STROKE DASH ARC ANTIALIASING STYLE_ATTR COLOR_NAMES USE)
-  if(SVG_DISABLE_SUPPORT_${feature})
-    list(APPEND SVG_DEFINES SVG_DISABLE_SUPPORT_${feature})
-  endif()
-endforeach()
+set(SVG_FEATURES GRADIENT SOLID_COLOR STROKE DASH ARC SHAPES NATIVE_SHAPES TRANSFORM ANTIALIASING STYLE_ATTR COLOR_NAMES USE
+                 CONDITIONAL UNITS ASPECT_RATIO)
 
 
-# the header only library (svg.h)
+# the header only library (svg.h), the switches selected above are given to all targets which use it
 add_library(svg INTERFACE)
 add_library(svg::svg ALIAS svg)
 target_include_directories(svg INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(svg INTERFACE cxx_std_11)
+if(SVG_PROFILE_ICON)
+  target_compile_definitions(svg INTERFACE SVG_PROFILE_ICON)
+endif()
+foreach(feature ${SVG_FEATURES})
+  if(SVG_DISABLE_SUPPORT_${feature})
+    target_compile_definitions(svg INTERFACE SVG_DISABLE_SUPPORT_${feature})
+  endif()
+endforeach()
 
 
 # the tests
@@ -46,12 +57,10 @@ if(SVG_BUILD_TESTS)
     set(SVG_WARNINGS -Wall -Wextra -pedantic -Wshadow -Wconversion -Wsign-conversion)
   endif()
 
-  # C++11 with the warnings and the compiler switches above for all test programs,
-  # the vendored headers in test/ (Catch, stb) are included as system headers without warnings
+  # C++11 with the warnings for all test programs, the vendored headers in test/ (Catch, stb) are included as
+  # system headers without warnings. The tests have their own sets of feature switches, not the ones selected above
   function(svg_test_target target)
-    target_link_libraries(${target} PRIVATE svg::svg)
     target_include_directories(${target} SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
-    target_compile_definitions(${target} PRIVATE ${SVG_DEFINES})
     target_compile_options(${target} PRIVATE ${SVG_WARNINGS})
     if(MSVC)
       # the test helpers use the standard file functions
@@ -68,6 +77,7 @@ if(SVG_BUILD_TESTS)
     test/test_number.cpp
     test/test_paint.cpp
     test/test_path.cpp
+    test/test_profile.cpp
     test/test_raster.cpp
     test/test_robustness.cpp
     test/test_shapes.cpp
@@ -97,17 +107,42 @@ if(SVG_BUILD_TESTS)
   # The renderer as it is used on an embedded system: without exceptions and RTTI and, if the compiler has the
   # option, without the floating point registers, so any use of float or double is a compiler error.
   # The object file must not refer to the heap or to any other library function
-  add_library(svg_freestanding OBJECT test/freestanding.cpp)
-  svg_test_target(svg_freestanding)
   if(NOT MSVC)
     include(CheckCXXCompilerFlag)
     check_cxx_compiler_flag(-mgeneral-regs-only SVG_HAS_GENERAL_REGS_ONLY)
-    target_compile_options(svg_freestanding PRIVATE -fno-exceptions -fno-rtti $<$<BOOL:${SVG_HAS_GENERAL_REGS_ONLY}>:-mgeneral-regs-only>)
-    if(CMAKE_NM AND NOT CMAKE_CXX_FLAGS MATCHES "sanitize|coverage")
-      add_test(NAME svg_symbols COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJECT=$<TARGET_OBJECTS:svg_freestanding>
-                                        -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_symbols.cmake)
-    endif()
   endif()
+  function(svg_freestanding_target target)
+    add_library(${target} OBJECT test/freestanding.cpp)
+    svg_test_target(${target})
+    target_compile_definitions(${target} PRIVATE ${ARGN})
+    if(NOT MSVC)
+      target_compile_options(${target} PRIVATE -fno-exceptions -fno-rtti $<$<BOOL:${SVG_HAS_GENERAL_REGS_ONLY}>:-mgeneral-regs-only>)
+      if(CMAKE_NM AND NOT CMAKE_CXX_FLAGS MATCHES "sanitize|coverage")
+        add_test(NAME ${target}_symbols COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJECT=$<TARGET_OBJECTS:${target}>
+                                                -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_symbols.cmake)
+      endif()
+    endif()
+  endfunction()
+  svg_freestanding_target(svg_freestanding)
+
+  # The feature switches: the icon profile and the smallest renderer run the tests of the switches,
+  # and the renderer has to compile without a warning with every single switch
+  set(SVG_SWITCHES_icon SVG_PROFILE_ICON)
+  set(SVG_SWITCHES_min  SVG_PROFILE_ICON SVG_DISABLE_SUPPORT_STROKE SVG_DISABLE_SUPPORT_ARC SVG_DISABLE_SUPPORT_SHAPES
+                        SVG_DISABLE_SUPPORT_TRANSFORM)
+  foreach(set icon min)
+    add_executable(svg_tests_${set} test/test_common.cpp test/test_profile.cpp)
+    target_link_libraries(svg_tests_${set} PRIVATE svg_catch)
+    svg_test_target(svg_tests_${set})
+    target_compile_definitions(svg_tests_${set} PRIVATE ${SVG_SWITCHES_${set}} SVG_W3C_DIR="${SVG_W3C_DIR}"
+                                                        SVG_W3C_MANIFEST="${CMAKE_CURRENT_SOURCE_DIR}/test/w3c/manifest.txt")
+    add_test(NAME svg_tests_${set} COMMAND svg_tests_${set})
+    svg_freestanding_target(svg_freestanding_${set} ${SVG_SWITCHES_${set}})
+  endforeach()
+  foreach(feature ${SVG_FEATURES})
+    string(TOLOWER ${feature} name)
+    svg_freestanding_target(svg_freestanding_no_${name} SVG_DISABLE_SUPPORT_${feature})
+  endforeach()
 endif()
 
 

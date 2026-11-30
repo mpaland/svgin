@@ -136,15 +136,56 @@ All limits degrade the picture, none of them is an error and none of them can cr
 
 ## Compile time switches
 
-Every switch removes the according code from the build.
+The renderer is made for small systems, so every feature which is not needed can be removed from the build.
+A switch is defined globally (e.g. `-DSVG_DISABLE_SUPPORT_GRADIENT`), in `svg_config.h` or as CMake option of the
+same name. A document with a feature which is switched off is rendered without it, this is never an error.
 
-| Switch | Removes |
-|---|---|
-| `SVG_DISABLE_SUPPORT_GRADIENT` | Gradients, they are drawn with their fallback or first stop color |
-| `SVG_DISABLE_SUPPORT_STROKE` | Strokes |
-| `SVG_DISABLE_SUPPORT_DASH` | Dashes, strokes are solid |
-| `SVG_DISABLE_SUPPORT_ARC` | Elliptical arc path command, it is drawn as a line |
-| `SVG_DISABLE_SUPPORT_ANTIALIASING` | Anti aliasing, pixels are opaque |
-| `SVG_DISABLE_SUPPORT_STYLE_ATTR` | `style` attribute |
-| `SVG_DISABLE_SUPPORT_COLOR_NAMES` | Extended color keywords, the 16 basic keywords stay |
-| `SVG_DISABLE_SUPPORT_USE` | `use` element |
+| Switch | Removes | Rendering without it | Saves |
+|---|---|---|---|
+| `SVG_DISABLE_SUPPORT_GRADIENT` | `linearGradient`, `radialGradient`, `stop` | The color behind the reference is painted: `url(#g) red` is red, `url(#g)` is nothing | 5.2 KB |
+| `SVG_DISABLE_SUPPORT_SOLID_COLOR` | `solidColor` | The color behind the reference is painted | 0.4 KB |
+| `SVG_DISABLE_SUPPORT_STROKE` | All stroke properties | Only fills are rendered | 7.8 KB |
+| `SVG_DISABLE_SUPPORT_DASH` | `stroke-dasharray`, `stroke-dashoffset` | Strokes are solid | 2.5 KB |
+| `SVG_DISABLE_SUPPORT_ARC` | Elliptical arc path command | An arc is a line to its end point | 1.5 KB |
+| `SVG_DISABLE_SUPPORT_SHAPES` | `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon` | Only `path` elements are rendered | 2.8 KB |
+| `SVG_DISABLE_SUPPORT_NATIVE_SHAPES` | `line()`, `circle()` and `disc()` of the output | All shapes are rasterized, `native_shapes()` has no effect | 0.7 KB |
+| `SVG_DISABLE_SUPPORT_TRANSFORM` | `transform` attribute | Elements are not transformed. The viewBox, the position and the scale of a rendering are not affected | 1.2 KB |
+| `SVG_DISABLE_SUPPORT_ANTIALIASING` | Anti aliasing | Pixels are opaque | - |
+| `SVG_DISABLE_SUPPORT_STYLE_ATTR` | `style` attribute | Only the presentation attributes are read | 0.7 KB |
+| `SVG_DISABLE_SUPPORT_COLOR_NAMES` | Extended color keywords | The 16 basic keywords, `#rgb`, `#rrggbb` and `rgb()` are left | 2.4 KB |
+| `SVG_DISABLE_SUPPORT_USE` | `use` | A `use` element renders nothing | 0.2 KB |
+| `SVG_DISABLE_SUPPORT_CONDITIONAL` | `requiredFeatures`, `requiredExtensions`, `requiredFormats`, `requiredFonts`, `systemLanguage` | The conditions are not checked, a `switch` renders its first child | 1.0 KB |
+| `SVG_DISABLE_SUPPORT_UNITS` | Units `pt`, `pc`, `mm`, `cm`, `in` of the document size | The size is taken as pixel | 0.3 KB |
+| `SVG_DISABLE_SUPPORT_ASPECT_RATIO` | `preserveAspectRatio` | A viewBox is fitted and centered (`xMidYMid meet`) | 0.6 KB |
+
+The savings are code and constants of a single switch for a Cortex-M4 (clang 21, `-Os`). They are not just added
+up: without gradients, solid colors and `use` no element is referenced any more, so the search for ids and the
+id cache are removed, too. And arcs alone save 3.1 KB, once the basic shapes are switched off.
+
+### Icon profile
+
+`SVG_PROFILE_ICON` is the renderer for the small icons of an embedded user interface. This one define switches off
+all what icons normally don't have: gradients, solid colors, dashes, native shapes, the style attribute, the
+extended color keywords, `use`, conditional processing, units and `preserveAspectRatio`. This is left:
+
+- `path` with all commands and the basic shapes
+- `svg` with `viewBox`, `g` with `transform`
+- Fills and strokes with a color: `#rgb`, `#rrggbb`, `rgb()`, the 16 basic keywords and `currentColor`
+- Fill rule, stroke width, caps, joins and miter limit, all opacities, `display` and `visibility`
+
+An icon out of these features is rendered with exactly the same pixels as by the complete renderer. More switches
+can be set in addition to the profile. Icons of one color often are nothing but filled paths, and an optimizer like
+SVGO converts shapes and transformations into path data anyway.
+
+| Configuration | Code + constants, `-Os` | Code + constants, `-Oz` | RAM per nesting level |
+|---|---|---|---|
+| All features | 38.4 + 5.3 KB | 28.1 + 5.6 KB | 100 byte |
+| `SVG_PROFILE_ICON` | 26.9 + 2.0 KB | 20.3 + 2.3 KB | 72 byte |
+| ... and `SVG_DISABLE_SUPPORT_STROKE` | 22.0 + 1.7 KB | 16.9 + 2.0 KB | 52 byte |
+| ... and `SVG_DISABLE_SUPPORT_SHAPES` | 20.1 + 1.6 KB | 15.5 + 1.8 KB | 52 byte |
+| ... and `SVG_DISABLE_SUPPORT_TRANSFORM` | 18.8 + 1.5 KB | 14.7 + 1.8 KB | 52 byte |
+| ... and `SVG_DISABLE_SUPPORT_ARC` | 15.7 + 1.3 KB | 12.5 + 1.6 KB | 52 byte |
+
+Measured for a Cortex-M4 with clang 21 and `test/freestanding.cpp`, which uses the complete public interface. The
+compiler has a large influence: clang inlines a lot with `-Os`, `-Oz` is its option for a small renderer.
+The RAM is the part of the RAM buffer which every open `g` element takes while its content is rendered.
