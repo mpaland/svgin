@@ -110,9 +110,17 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   fuzzer:
-    name: clang fuzzer
+    name: clang fuzzer, ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: all features
+            options: ""
+          - name: icon profile
+            options: -DSVG_PROFILE_ICON=ON
     env:
       CC: clang
       CXX: clang++
@@ -129,7 +137,7 @@ jobs:
         run: python3 -I tools/w3c_fetch.py
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSVG_BUILD_TESTS=OFF -DSVG_BUILD_FUZZER=ON
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSVG_BUILD_TESTS=OFF -DSVG_BUILD_FUZZER=ON ${{ matrix.options }}
 
       - name: Build
         run: cmake --build build -j
