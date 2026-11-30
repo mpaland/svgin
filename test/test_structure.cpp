@@ -93,7 +93,8 @@ TEST_CASE("shapes of a document", "[structure]")
   // shapes without a size, with negative or invalid values are not rendered
   picture n("<rect x='2' y='2' width='0' height='10'/><rect width='10' height='-5'/><rect width='10'/><circle cx='20' cy='20' r='0'/>"
             "<circle cx='20' cy='20' r='-5'/><ellipse cx='20' cy='20' rx='5'/><ellipse cx='20' cy='20' rx='5' ry='-1'/>"
-            "<polygon points=''/><polygon/><path/><path d=''/><polyline points='5,5'/><rect width='abc' height='10'/>");
+            "<polygon points=''/><polygon/><path/><path d=''/><polyline points='5,5'/><rect width='abc' height='10'/>"
+            "<polygon points='0,0 30,0 30,30 0'/><polygon points='0,0 30,0 30,30 x'/><polyline points='0,0 30,0 30,30,5' stroke='red'/>");
   CHECK(n.result == svg::complete);
   CHECK(n.pixels == 0U);
 
@@ -167,8 +168,8 @@ TEST_CASE("currentColor", "[structure]")
             square(10, 10, "fill='currentColor' color='lime'"));
   CHECK(p.at(5, 5) == RED);
   CHECK(p.at(15, 5) == RED);
-  // the color of the element is used, not the color of the element where the fill was set
-  CHECK(p.at(25, 5) == BLUE);
+  // the color is inherited, not the keyword: the color of the element where the fill was set is used
+  CHECK(p.at(25, 5) == RED);
   CHECK(p.at(35, 5) == BLACK);
   CHECK(p.at(5, 15) == LIME);
   CHECK(p.at(15, 15) == LIME);
@@ -366,6 +367,14 @@ TEST_CASE("switch and conditions", "[structure]")
   CHECK(c.at(25, 15) == 0U);
   CHECK(c.at(35, 15) == 0U);
   CHECK(c.at(5, 25) == BLUE);
+
+  // an element which is not displayed or not visible is still the choice of a switch
+  picture d("<switch>" + square(0, 0, "fill='red' display='none'") + square(0, 0, "fill='red'") + "</switch>"
+            "<switch>" + square(10, 0, "fill='red' visibility='hidden'") + square(10, 0, "fill='red'") + "</switch>"
+            "<switch><g display='none'>" + square(20, 0, "fill='red'") + "</g>" + square(20, 0, "fill='red'") + "</switch>" + square(30, 30));
+  CHECK(d.result == svg::complete);
+  CHECK(d.alpha_sum() == 100U * 255U);
+  CHECK(d.at(35, 35) == BLACK);
 
   // a switch inside of a switch, a switch without a valid child
   picture n("<switch><switch>" + square(0, 0, "fill='red' systemLanguage='xx'") + "</switch>" + square(0, 0, "fill='blue'") + "</switch>" + square(30, 30));

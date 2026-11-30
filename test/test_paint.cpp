@@ -195,8 +195,8 @@ TEST_CASE("gradient stops", "[paint][gradient]")
   CHECK(none.pixels == 0U);
 
   // other elements between the stops, stops with style and currentColor
-  picture s("<linearGradient id='g'><desc>text</desc><stop offset='0' stop-color='currentColor'/><animate/><g><stop offset='0.5' stop-color='lime'/></g>"
-            "<stop offset='1' style='stop-color:blue;stop-opacity:0.5'/></linearGradient><g color='red'>" + area("url(#g)") + "</g>");
+  picture s("<g color='red'><linearGradient id='g'><desc>text</desc><stop offset='0' stop-color='currentColor'/><animate/><g><stop offset='0.5' stop-color='lime'/></g>"
+            "<stop offset='1' style='stop-color:blue;stop-opacity:0.5'/></linearGradient></g><g color='lime'>" + area("url(#g)") + "</g>");
   CHECK_NEAR(s.r(1, 5), 252);
   CHECK_NEAR(s.g(50, 5), 0);
 #ifdef SVG_SUPPORT_STYLE_ATTR
@@ -265,11 +265,13 @@ TEST_CASE("gradients of shapes", "[paint][gradient]")
   CHECK_NEAR(p.r(75, 22), 127);
   CHECK(p.at(75, 30) == 0U);
 
-  // an element without width or height has no bounding box: no paint. In user space it has
+  // an element without width or height has no bounding box: the color behind the reference, or no paint. In user space it has
   picture l(grad + "<line x1='10' y1='10' x2='90' y2='10' stroke='url(#g)' stroke-width='4'/>"
             "<linearGradient id='u' gradientUnits='userSpaceOnUse' x1='10' x2='90'><stop offset='0' stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient>"
             "<line x1='10' y1='30' x2='90' y2='30' stroke='url(#u)' stroke-width='4'/>");
   CHECK(l.at(50, 10) == 0U);
+  picture lf(grad + "<line x1='10' y1='10' x2='90' y2='10' stroke='url(#g) lime' stroke-width='4'/>");
+  CHECK(lf.at(50, 10) == LIME);
   CHECK_NEAR(l.r(50, 30), 127);
   CHECK_NEAR(l.r(12, 30), 250);
 
@@ -307,14 +309,43 @@ TEST_CASE("gradient without memory", "[paint][gradient][ram]")
 #endif  // SVG_SUPPORT_GRADIENT
 
 
+#ifdef SVG_SUPPORT_GRADIENT
+
+TEST_CASE("properties of gradient stops", "[paint][gradient]")
+{
+  // inherit and currentColor of a stop refer to the gradient and its parents, not to the painted element
+  picture p("<g stop-color='red' stop-opacity='0.5' color='yellow'>"
+            "<linearGradient id='a' stop-color='inherit'><stop offset='0' stop-color='green'/><stop offset='1' stop-color='inherit'/></linearGradient>"
+            "<linearGradient id='b' stop-opacity='inherit'><stop offset='0' stop-color='green'/><stop offset='1' stop-color='green' stop-opacity='inherit'/></linearGradient>"
+            "<linearGradient id='c'><stop offset='0' stop-color='green'/><stop offset='1'/></linearGradient>"
+            "<linearGradient id='d'><stop offset='0' stop-color='green'/><stop offset='1' stop-color='currentColor'/></linearGradient>"
+            "<linearGradient id='e'><stop offset='0' stop-color='green'/><stop offset='1' color='blue' stop-color='currentColor'/></linearGradient></g>"
+            "<g stop-color='blue' stop-opacity='1' color='blue'><rect y='0' width='100' height='8' fill='url(#a)'/><rect y='8' width='100' height='8' fill='url(#b)'/>"
+            "<rect y='16' width='100' height='8' fill='url(#c)'/><rect y='24' width='100' height='8' fill='url(#d)'/><rect y='32' width='100' height='8' fill='url(#e)'/></g>");
+  CHECK(p.result == svg::complete);
+  CHECK_NEAR(p.r(99, 4), 252);
+  CHECK_NEAR(p.b(99, 4), 0);
+  CHECK_NEAR(p.g(99, 12), 128);
+  CHECK_NEAR(p.a(99, 12), 129);
+  CHECK_NEAR(p.g(99, 20), 2);
+  CHECK_NEAR(p.r(99, 20), 0);
+  CHECK_NEAR(p.r(99, 28), 252);
+  CHECK_NEAR(p.g(99, 28), 252);
+  CHECK_NEAR(p.b(99, 36), 252);
+  CHECK_NEAR(p.r(99, 36), 0);
+}
+
+#endif
+
+
 TEST_CASE("solid color", "[paint]")
 {
   picture p("<solidColor id='a' solid-color='red'/><solidColor xml:id='b' solid-color='blue' solid-opacity='0.5'/><solidColor id='c'/>"
-            "<solidColor id='d' solid-color='currentColor'/>"
+            "<g color='lime'><solidColor id='d' solid-color='currentColor'/></g>"
             "<rect x='0' width='10' height='10' fill='url(#a)'/><rect x='10' width='10' height='10' fill='url(#b)'/>"
             "<rect x='20' width='10' height='10' fill='url(#c)'/><rect x='30' width='10' height='10' fill='url(#b)' fill-opacity='0.5'/>"
             "<rect x='42' y='2' width='6' height='6' fill='none' stroke='url(#a)' stroke-width='4'/>"
-            "<rect x='50' width='10' height='10' fill='url(#d)' color='lime'/>");
+            "<rect x='50' width='10' height='10' fill='url(#d)' color='red'/>");
   CHECK(p.result == svg::complete);
   CHECK(p.at(5, 5) == RED);
   CHECK(p.at(15, 5) == 0x800000FFU);

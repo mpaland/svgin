@@ -52,6 +52,10 @@ if(SVG_BUILD_TESTS)
     target_include_directories(${target} SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
     target_compile_definitions(${target} PRIVATE ${SVG_DEFINES})
     target_compile_options(${target} PRIVATE ${SVG_WARNINGS})
+    if(MSVC)
+      # the test helpers use the standard file functions
+      target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
     set_target_properties(${target} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   endfunction()
 
@@ -68,6 +72,7 @@ if(SVG_BUILD_TESTS)
     test/test_stroke.cpp
     test/test_structure.cpp
     test/test_transform.cpp
+    test/test_w3c.cpp
     test/test_xml.cpp
   )
 
@@ -81,5 +86,9 @@ if(SVG_BUILD_TESTS)
   add_executable(svg_tests ${SVG_TEST_SOURCES})
   target_link_libraries(svg_tests PRIVATE svg_catch)
   svg_test_target(svg_tests)
-  add_test(NAME svg_tests COMMAND svg_tests)
+  # the W3C test suite is fetched by tools/w3c_fetch.py
+  set(SVG_W3C_DIR "${CMAKE_CURRENT_SOURCE_DIR}/test/w3c/suite" CACHE PATH "Directory of the W3C SVG Tiny 1.2 test suite")
+  target_compile_definitions(svg_tests PRIVATE SVG_W3C_DIR="${SVG_W3C_DIR}" SVG_W3C_MANIFEST="${CMAKE_CURRENT_SOURCE_DIR}/test/w3c/manifest.txt")
+  add_test(NAME svg_tests COMMAND svg_tests "~[w3c]")
+  add_test(NAME svg_w3c   COMMAND svg_tests "[w3c]")
 endif()

@@ -73,9 +73,9 @@
 #endif
 
 // maximum number of values of a dash array, longer arrays are drawn as solid stroke
-// default: 8
+// default: 12
 #ifndef SVG_CFG_MAX_DASHES
-#define SVG_CFG_MAX_DASHES            8U
+#define SVG_CFG_MAX_DASHES            12U
 #endif
 
 // work limit of a rendering: how many times every byte of the document may be
@@ -1791,7 +1791,7 @@ class tracer
   point_type    ho_;        // device offset of the first segment
   std::int64_t  hl_;        // length of the first segment in stroke space
 #ifdef SVG_SUPPORT_DASH
-  std::int64_t  dash_[SVG_CFG_MAX_DASHES];    // dash and gap lengths in stroke space
+  std::int32_t  dash_[SVG_CFG_MAX_DASHES];    // dash and gap lengths in stroke space
   std::int64_t  period_;    // length of the dash pattern
   std::int64_t  phase_;     // start of the path inside of the dash pattern
   std::int64_t  left_;      // rest of the actual dash or gap
@@ -4060,8 +4060,9 @@ class document
     std::uint8_t cap;               // line cap
     std::uint8_t join;              // line join
     bool         evenodd;           // fill rule
-    bool         fill_current;      // fill is currentColor
-    bool         stroke_current;    // stroke is currentColor
+    bool         fill_current;      // fill is currentColor, only while the attributes are read
+    bool         stroke_current;    // stroke is currentColor, only while the attributes are read
+    bool         none;              // display is none
     bool         hidden;            // visibility
     bool         fixed;             // non scaling stroke
     bool         select;            // switch element: only one child is rendered
@@ -4096,7 +4097,6 @@ class document
 #ifdef SVG_SUPPORT_GRADIENT
   color_type*   lut_;         // colors of a gradient, nullptr if not allocated
   const char*   lut_of_;      // gradient element of the colors
-  color_type    lut_color_;   // value of currentColor of the colors
   color_type    lut_solid_;   // color to use instead of the gradient, if it has less than two stops
   std::uint32_t lut_stops_;   // number of stops of the gradient
 #endif
@@ -4294,7 +4294,7 @@ class document
    * \param parent State of the parent element, for the inherit value of not inherited properties
    * \param id Property
    * \param s Value
-   * \return False if the element is not rendered
+   * \return False if a condition of the element is not met: it is not rendered and not the choice of a switch
    */
   static bool property(state_type& st, const state_type& parent, std::uint32_t id, slice_type s)
   {
@@ -4360,7 +4360,8 @@ class document
         st.fixed = equal(s, "non-scaling-stroke") ? true : (equal(s, "inherit") ? parent.fixed : false);
         break;
       case at_display :
-        return !equal(s, "none");
+        st.none = equal(s, "none");
+        break;
       case at_features :
         return features(s);
       case at_extensions :
@@ -4418,12 +4419,29 @@ class document
 
 
   /**
+   * Set the paints which are currentColor to the color of the element: the color is inherited, not the keyword
+   * \param st State of the element with all its properties
+   */
+  static inline void resolve(state_type& st)
+  {
+    if (st.fill_current) {
+      st.fill.color   = st.color;
+      st.fill_current = false;
+    }
+    if (st.stroke_current) {
+      st.stroke.color   = st.color;
+      st.stroke_current = false;
+    }
+  }
+
+
+  /**
    * Read the attributes of the actual start tag
    * \param x Tokenizer, behind the name of the start tag
    * \param st State of the element, a copy of the state of the parent
    * \param sh Geometry of the element, nullptr if it has none
    * \param href Value of the reference, nullptr if it has none
-   * \return False if the element is not rendered
+   * \return False if a condition of the element is not met: it is not rendered and not the choice of a switch
    */
   bool attributes(xml& x, state_type& st, shape_type* sh, slice_type* href)
   {
@@ -4431,6 +4449,7 @@ class document
     const state_type& parent = *top_;
     const bool fixed = st.fixed;
     st.fixed = false;
+    st.none  = false;
     bool render = true;
     slice_type name, value;
     slice_type css = { nullptr, nullptr };
@@ -4472,7 +4491,9 @@ class document
       }
     }
     // a style has a higher priority than the attributes
-    return style(st, parent, css) && render;
+    render = style(st, parent, css) && render;
+    resolve(st);
+    return render;
   }
 
 
@@ -4592,15 +4613,17 @@ class document
   /**
    * Read the stops of a gradient into the color table
    * \param x Tokenizer, behind the start tag of the gradient
-   * \param st State of the painted element, for currentColor
+   * \param gradient Start tag of the gradient
    * \param lut Color table, nullptr to count the stops only
    */
-  void stops(xml& x, const state_type& st, color_type* lut)
+  void stops(xml& x, const char* gradient, color_type* lut)
   {
     const fix_type last = (SVG_CFG_GRADIENT_LUT_SIZE - 1U) * FIX_ONE;
     fix_type   offset = 0;          // offset of the last stop
     color_type prev   = 0U;         // color of the last stop
     std::uint32_t i   = 0U;         // next color of the table
+    server_type ctx;                // inherited properties, read only if a stop needs them
+    bool known = false;
     lut_stops_ = 0U;
     slice_type name, value;
     std::uint32_t depth = x.empty() ? 0U : 1U;
@@ -4614,23 +4637,16 @@ class document
         continue;
       }
       const bool stop = (depth == 1U) && (element(name) == el_stop);
-      fix_type     o = 0;
-      color_type   c = 0xFF000000U;
-      std::uint8_t a = 255U;
-      slice_type css = { nullptr, nullptr };
+      // offset, stop-color, stop-opacity and color of the stop, attributes and style
+      slice_type v[4] = { { nullptr, nullptr }, { nullptr, nullptr }, { nullptr, nullptr }, { nullptr, nullptr } };
+      slice_type css  = { nullptr, nullptr };
       while (x.attr(name, value)) {
         const std::uint32_t id = attribute(name);
-        if (id == at_offset) {
-          (void)scalar(value, o);
-        }
-        else if (id == at_stop_color) {
-          c = equal(trim(value), "currentColor") ? st.color : (color(value, c) ? c : c);
-        }
-        else if (id == at_stop_opacity) {
-          alpha(value, a);
-        }
-        else if (id == at_style) {
+        if (id == at_style) {
           css = value;
+        }
+        else if ((id == at_offset) || (id == at_stop_color) || (id == at_stop_opacity) || (id == at_color)) {
+          v[id == at_offset ? 0U : (id == at_stop_color ? 1U : (id == at_stop_opacity ? 2U : 3U))] = trim(value);
         }
       }
       depth += x.empty() ? 0U : 1U;
@@ -4644,26 +4660,47 @@ class document
           ++p;
         }
         n.end = p;
-        slice_type v = { p, p };
+        slice_type d = { p, p };
         if ((p < css.end) && (*p == ':')) {
-          v.begin = ++p;
+          d.begin = ++p;
           while ((p < css.end) && (*p != ';')) {
             ++p;
           }
-          v.end = p;
+          d.end = p;
         }
         p += p < css.end ? 1 : 0;
         const std::uint32_t id = attribute(trim(n));
-        if (id == at_stop_color) {
-          c = equal(trim(v), "currentColor") ? st.color : (color(v, c) ? c : c);
-        }
-        else if (id == at_stop_opacity) {
-          alpha(v, a);
+        if ((id == at_stop_color) || (id == at_stop_opacity) || (id == at_color)) {
+          v[id == at_stop_color ? 1U : (id == at_stop_opacity ? 2U : 3U)] = trim(d);
         }
       }
 #else
       (void)css;
 #endif
+      // the properties of the parents are needed for the values inherit and currentColor only
+      if (!known && (equal(v[1], "inherit") || equal(v[1], "currentColor") || equal(v[2], "inherit"))) {
+        context(gradient, ctx);
+        known = true;
+      }
+      fix_type     o = 0;
+      color_type   c = 0xFF000000U;
+      std::uint8_t a = 255U;
+      (void)scalar(v[0], o);
+      if (equal(v[1], "inherit")) {
+        c = ctx.stop;
+      }
+      else if (equal(v[1], "currentColor")) {
+        c = color(v[3], c) ? c : ctx.color;
+      }
+      else {
+        (void)color(v[1], c);
+      }
+      if (equal(v[2], "inherit")) {
+        a = ctx.opacity;
+      }
+      else {
+        alpha(v[2], a);
+      }
       c = (c & 0x00FFFFFFU) | (static_cast<color_type>(a) << 24U);
       // the offsets are 0 to 1 and never decrease
       o = o < offset ? offset : (o > FIX_ONE ? FIX_ONE : o);
@@ -4697,9 +4734,10 @@ class document
    * \param st State of the painted element
    * \param sh Geometry of the painted element
    * \param opacity Opacity, 0 to 256
-   * \return False if the gradient is not painted
+   * \param other Color to paint, if the gradient can't be used for the element, alpha 0 for none
+   * \return False if nothing is painted
    */
-  bool gradient(xml& x, bool radial, const state_type& st, const shape_type& sh, std::uint32_t opacity)
+  bool gradient(xml& x, bool radial, const state_type& st, const shape_type& sh, std::uint32_t opacity, color_type other)
   {
     // x1 y1 x2 y2 or cx cy r, units of the bounding box
     fix_type v[4] = { radial ? FIX_ONE / 2 : 0, radial ? FIX_ONE / 2 : 0, radial ? FIX_ONE / 2 : FIX_ONE, 0 };
@@ -4721,10 +4759,9 @@ class document
       low_   += SVG_CFG_GRADIENT_LUT_SIZE * sizeof(color_type);
       lut_of_ = nullptr;
     }
-    if (!lut_ || (lut_of_ != start) || (lut_color_ != st.color)) {
-      stops(x, st, lut_);
-      lut_of_    = start;
-      lut_color_ = st.color;
+    if (!lut_ || (lut_of_ != start)) {
+      stops(x, start, lut_);
+      lut_of_ = start;
     }
     if (lut_stops_ == 0U) {
       return false;
@@ -4741,7 +4778,9 @@ class document
     // the bounding box of the element is the unit square of the gradient
     fix_type b[4] = { 0, 0, FIX_ONE, FIX_ONE };
     if (!user && !bounds(st, sh, b)) {
-      return false;
+      // an element without width or height has no bounding box
+      paint_.solid(other, opacity);
+      return paint_.visible();
     }
     const fix_type ox = fix_add(b[0], fix_mul(v[0], b[2]));
     const fix_type oy = fix_add(b[1], fix_mul(v[1], b[3]));
@@ -4794,15 +4833,14 @@ class document
    * \param st State of the element
    * \param sh Geometry of the element
    * \param p Paint
-   * \param current True if the paint is currentColor
    * \param opacity Opacity, 0 to 255
    * \return False if there's nothing to paint
    */
-  bool setup(const state_type& st, const shape_type& sh, const paint_type& p, bool current, std::uint32_t opacity)
+  bool setup(const state_type& st, const shape_type& sh, const paint_type& p, std::uint32_t opacity)
   {
     // 0 to 256, combined with the opacity of the groups
     opacity = (opacity * st.opacity * 256U + 32512U) / 65025U;
-    color_type c = current ? st.color : p.color;
+    color_type c = p.color;
     if (p.ref.begin) {
       const char* pos = find(p.ref);
       if (pos) {
@@ -4818,7 +4856,14 @@ class document
           while (x.attr(name, value)) {
             const std::uint32_t id = attribute(name);
             if (id == at_solid_color) {
-              c = equal(trim(value), "currentColor") ? st.color : (color(value, c) ? c : c);
+              if (equal(trim(value), "currentColor")) {
+                server_type ctx;
+                context(pos, ctx);
+                c = ctx.color;
+              }
+              else {
+                (void)color(value, c);
+              }
             }
             else if (id == at_solid_opacity) {
               alpha(value, a);
@@ -4828,7 +4873,7 @@ class document
         }
 #ifdef SVG_SUPPORT_GRADIENT
         else if ((kind == el_linear) || (kind == el_radial)) {
-          return gradient(x, kind == el_radial, st, sh, opacity);
+          return gradient(x, kind == el_radial, st, sh, opacity, c);
         }
 #else
         (void)sh;
@@ -4837,6 +4882,80 @@ class document
     }
     paint_.solid(c, opacity);
     return paint_.visible();
+  }
+
+
+  // properties of a paint server which are given by its parents
+  typedef struct tag_server_type {
+    color_type   color;       // color: value of currentColor
+    color_type   stop;        // stop-color, for the value inherit
+    std::uint8_t opacity;     // stop-opacity, for the value inherit
+  } server_type;
+
+
+  /**
+   * Get the properties of a paint server
+   * The values currentColor and inherit of a paint server refer to the paint server and its parents in the
+   * document, not to the element which is painted. So the document is read from its start to the paint server
+   * \param server Start tag of the paint server
+   * \param ctx Properties of the paint server
+   */
+  void context(const char* server, server_type& ctx)
+  {
+    server_type stack[SVG_CFG_MAX_DEPTH + 1U];
+    std::uint32_t depth = 0U, deeper = 0U;
+    stack[0].color   = 0xFF000000U;
+    stack[0].stop    = 0xFF000000U;
+    stack[0].opacity = 255U;
+    ctx = stack[0];
+    xml x(work_);
+    slice_type name, value;
+    x.set(doc_, end_);
+    for (int token = x.next(name); token != xml::tag_end; token = x.next(name)) {
+      if (token == xml::tag_close) {
+        if (deeper) {
+          --deeper;
+        }
+        else if (depth) {
+          --depth;
+        }
+        continue;
+      }
+      // color is inherited, stop-color and stop-opacity are not
+      const server_type& parent = stack[depth];
+      const bool found = x.tag() == server;
+      ctx.color   = parent.color;
+      ctx.stop    = 0xFF000000U;
+      ctx.opacity = 255U;
+      while (x.attr(name, value)) {
+        const std::uint32_t id = attribute(name);
+        value = trim(value);
+        if (id == at_color) {
+          (void)color(value, ctx.color);
+        }
+        else if (id == at_stop_color) {
+          ctx.stop = equal(value, "inherit") ? parent.stop : (color(value, ctx.stop) ? ctx.stop : ctx.stop);
+        }
+        else if (id == at_stop_opacity) {
+          ctx.opacity = parent.opacity;
+          if (!equal(value, "inherit")) {
+            ctx.opacity = 255U;
+            alpha(value, ctx.opacity);
+          }
+        }
+      }
+      if (found) {
+        return;
+      }
+      if (!x.empty()) {
+        if (depth < SVG_CFG_MAX_DEPTH) {
+          stack[++depth] = ctx;
+        }
+        else {
+          ++deeper;
+        }
+      }
+    }
   }
 
 
@@ -4997,6 +5116,27 @@ class document
 
 
   /**
+   * Check a list of points
+   * \param s List of points
+   * \return True if the list is nothing but pairs of numbers
+   */
+  static bool pairs(const slice_type& s)
+  {
+    const char* p = s.begin;
+    fix_type v[2];
+    for (;;) {
+      skip_separator(p, s.end);
+      if (p >= s.end) {
+        return true;
+      }
+      if (numbers(p, s.end, v, 2U) != 2U) {
+        return false;
+      }
+    }
+  }
+
+
+  /**
    * Render a shape
    * \param st State of the element
    * \param sh Geometry of the element
@@ -5010,7 +5150,11 @@ class document
         ((sh.kind == el_ellipse) && ((v[4] <= 0) || (v[5] <= 0)))) {
       return;
     }
-    if ((sh.kind != el_line) && setup(st, sh, st.fill, st.fill_current, st.fill_opacity) && !box(st, sh) && !native(st, sh, nullptr)) {
+    if (((sh.kind == el_polyline) || (sh.kind == el_polygon)) && !pairs(sh.data)) {
+      // a polyline with a point list which is not valid is not rendered at all, other than a path
+      return;
+    }
+    if ((sh.kind != el_line) && setup(st, sh, st.fill, st.fill_opacity) && !box(st, sh) && !native(st, sh, nullptr)) {
       fill(st, sh, nullptr);
     }
 #ifdef SVG_SUPPORT_STROKE
@@ -5047,7 +5191,7 @@ class document
         }
       }
 #endif
-      if (setup(st, sh, st.stroke, st.stroke_current, opacity) && !native(st, sh, &s)) {
+      if (setup(st, sh, st.stroke, opacity) && !native(st, sh, &s)) {
         fill(st, sh, &s);
       }
     }
@@ -5117,7 +5261,9 @@ class document
           sh.kind = kind;
           if (attributes(x_, st, &sh, nullptr)) {
             top_->chosen = true;
-            shape(st, sh);
+            if (!st.none) {
+              shape(st, sh);
+            }
           }
         }
         // the content of a shape and paint servers are not rendered
@@ -5157,15 +5303,15 @@ class document
     state_type* st = top_;
     // the attributes are read with the parent as actual state
     top_ = parent;
-    const bool render = attributes(x_, *st, kind == el_use ? &sh : nullptr, &href);
+    const bool valid = attributes(x_, *st, kind == el_use ? &sh : nullptr, &href);
     top_ = st;
-    if (!render) {
+    parent->chosen = parent->chosen || valid;
+    if (!valid || st->none) {
       x_.skip();
       pop();
       done();
       return;
     }
-    parent->chosen = true;
     if (kind != el_use) {
       if (x_.empty()) {
         pop();
@@ -5183,11 +5329,11 @@ class document
       target = find(href);
     }
     // an element can't use itself or one of its parents, the states are stacked from the innermost to the outermost
-    bool valid = target && (target != root_.element);
-    for (std::uint32_t i = 0U; valid && (i < depth_); ++i) {
-      valid = st[i].element != target;
+    bool usable = target && (target != root_.element);
+    for (std::uint32_t i = 0U; usable && (i < depth_); ++i) {
+      usable = st[i].element != target;
     }
-    if (valid) {
+    if (usable) {
       matrix_translate(st->matrix, sh.v[0], sh.v[1]);
       st->resume = x_.tell();
       x_.seek(target);
@@ -5224,7 +5370,6 @@ public:
 #ifdef SVG_SUPPORT_GRADIENT
     , lut_(nullptr)
     , lut_of_(nullptr)
-    , lut_color_(0U)
     , lut_solid_(0U)
     , lut_stops_(0U)
 #endif
@@ -5296,7 +5441,7 @@ public:
     root_.fill_opacity   = root_.stroke_opacity = root_.opacity = 255U;
     root_.cap            = cap_butt;
     root_.join           = join_miter;
-    root_.evenodd        = root_.fill_current = root_.stroke_current = root_.hidden = root_.fixed = root_.select = root_.chosen = false;
+    root_.evenodd        = root_.fill_current = root_.stroke_current = root_.none = root_.hidden = root_.fixed = root_.select = root_.chosen = false;
     const state_type initial = root_;
     std::uint8_t back_opacity = 255U;
     bool render = true;
@@ -5307,9 +5452,12 @@ public:
       fix_type    v;
       bool        percent = false;
       if ((id == at_width) || (id == at_height)) {
-        // a percentage is no size
-        if (length(p, value.end, v, percent) && !percent && (v > 0)) {
-          (id == at_width ? width_ : height_) = v;
+        if (length(p, value.end, v, percent)) {
+          // a size which is not positive disables the rendering, a percentage is no size
+          render = render && (v > 0);
+          if (!percent && (v > 0)) {
+            (id == at_width ? width_ : height_) = v;
+          }
         }
       }
       else if (id == at_viewbox) {
@@ -5331,7 +5479,8 @@ public:
         render = property(root_, initial, id, value) && render;
       }
     }
-    render = style(root_, initial, css) && render;
+    render = style(root_, initial, css) && render && !root_.none;
+    resolve(root_);
     back_  = (back_ & 0x00FFFFFFU) | ((((back_ >> 24U) * back_opacity + 127U) / 255U) << 24U);
     body_  = (render && !x_.empty()) ? x_.tell() : nullptr;
     return true;
