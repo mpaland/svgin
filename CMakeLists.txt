@@ -58,6 +58,7 @@ if(SVG_BUILD_TESTS)
   # the test sources, one file per topic
   set(SVG_TEST_SOURCES
     test/test_common.cpp
+    test/test_fixed.cpp
   )
 
   # the Catch main() is compiled only once and without our warning flags
