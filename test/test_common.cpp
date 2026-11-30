@@ -205,4 +205,27 @@ bool read_file(const std::string& file, std::string& content)
 }
 
 
+svg::result_type draw(canvas& cv, const std::string& doc, std::size_t ram)
+{
+  // guards around the RAM buffer
+  std::vector<std::uint8_t> mem(ram + 32U, 0x5AU);
+  const std::vector<char>   text(doc.begin(), doc.end());
+  svg::renderer renderer(cv, ram ? mem.data() + 16U : nullptr, ram);
+  const svg::rect_type target = { 0, 0, static_cast<std::int16_t>(cv.width), static_cast<std::int16_t>(cv.height) };
+  const svg::result_type result = renderer.render(text.data(), text.size(), target);
+  for (std::size_t i = 0U; i < 16U; ++i) {
+    REQUIRE(mem[i] == 0x5AU);
+    REQUIRE(mem[ram + 16U + i] == 0x5AU);
+  }
+  return result;
+}
+
+
+std::string svg_doc(int width, int height, const std::string& content, const std::string& attributes)
+{
+  return "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 " +
+         std::to_string(width) + " " + std::to_string(height) + "\" " + attributes + ">" + content + "</svg>";
+}
+
+
 } // namespace test

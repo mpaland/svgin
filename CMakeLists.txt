@@ -57,13 +57,16 @@ if(SVG_BUILD_TESTS)
 
   # the test sources, one file per topic
   set(SVG_TEST_SOURCES
+    test/test_api.cpp
     test/test_common.cpp
     test/test_fixed.cpp
     test/test_number.cpp
+    test/test_paint.cpp
     test/test_path.cpp
     test/test_raster.cpp
     test/test_shapes.cpp
     test/test_stroke.cpp
+    test/test_structure.cpp
     test/test_transform.cpp
     test/test_xml.cpp
   )

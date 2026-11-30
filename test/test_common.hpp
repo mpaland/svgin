@@ -140,6 +140,12 @@ struct image
 // read a file
 bool read_file(const std::string& file, std::string& content);
 
+// render a document into the whole canvas, the document is copied to a buffer without a terminating zero
+svg::result_type draw(canvas& cv, const std::string& doc, std::size_t ram = 65536U);
+
+// a document: the svg element with a viewBox of the given size around the content
+std::string svg_doc(int width, int height, const std::string& content, const std::string& attributes = "");
+
 // deterministic random numbers (xorshift), the same on every platform
 class random
 {
