@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.15)   # 3.15: MSVC warning flags are not preset
 
-project(svg VERSION 0.1.0 LANGUAGES CXX)   # x-release-please-version
+project(svg VERSION 1.0.0 LANGUAGES CXX)   # x-release-please-version
 
 # build the tests by default only if this is the top level project
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
