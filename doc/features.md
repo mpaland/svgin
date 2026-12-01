@@ -137,7 +137,7 @@ All limits degrade the picture, none of them is an error and none of them can cr
 ## Compile time switches
 
 The renderer is made for small systems, so every feature which is not needed can be removed from the build.
-A switch is defined globally (e.g. `-DSVG_DISABLE_SUPPORT_GRADIENT`), in `svg_config.h` or as CMake option of the
+A switch is defined globally (e.g. `-DSVG_DISABLE_SUPPORT_GRADIENT`), in `svg_cfg.h` or as CMake option of the
 same name. A document with a feature which is switched off is rendered without it, this is never an error.
 
 | Switch | Removes | Rendering without it | Saves |

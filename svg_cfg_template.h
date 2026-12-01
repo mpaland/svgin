@@ -23,14 +23,14 @@
 // THE SOFTWARE.
 //
 // \brief svg renderer configuration template
-// Copy this file as svg_config.h into the include path, adjust the values and
+// Copy this file as svg_cfg.h into the include path, adjust the values and
 // define SVG_INCLUDE_CONFIG_H globally (e.g. gcc -DSVG_INCLUDE_CONFIG_H ...).
 // All settings are optional, a setting which is not defined has its default.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
-#ifndef _SVG_CONFIG_H_
-#define _SVG_CONFIG_H_
+#ifndef _SVG_CFG_H_
+#define _SVG_CFG_H_
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -80,14 +80,30 @@
 //
 // every switch removes the according code, see doc/features.md for the sizes
 
+// Both profiles render icons, they differ in what an icon may contain:
+//
+//                    SVG_PROFILE_ICON               SVG_PROFILE_MICRO
+//   renderer         the complete one, reduced      an own small one
+//   code             20 to 27 KB                    4 to 5 KB
+//   elements         paths, shapes, groups          paths and groups
+//   paint            fill and stroke, one color     fill, one color
+//   transform        yes                            no
+//   icons            as they come, e.g. stroked     prepared once: shapes, transformations
+//                    line icons                     and strokes converted to filled paths
+//
+// So take the icon profile for icons as they come out of an icon set or a drawing
+// program, and the micro profile if the icons are filled paths or are prepared once
+// with an optimizer (e.g. SVGO) and an outline of the strokes. Anything which a
+// profile can't render is left out, the rest of the icon is drawn.
+
 // micro profile: the smallest renderer with 4 to 5 KB of code, for the filled paths of
 // an icon. Of the switches below only the ones for arcs, for color keywords and for
 // anti aliasing have an effect
 //#define SVG_PROFILE_MICRO
 
-// profile for small icons: all switches which are marked with (icon) are set.
-// Paths, basic shapes, groups and transformations with fills and strokes of one
-// color are left, more switches can be set in addition
+// profile for small icons: the complete renderer with all switches which are marked
+// with (icon) set. Paths, basic shapes, groups and transformations with fills and
+// strokes of one color are left, more switches can be set in addition
 //#define SVG_PROFILE_ICON
 
 // (icon) linear and radial gradients, the color behind the reference is painted
@@ -136,4 +152,4 @@
 //#define SVG_DISABLE_SUPPORT_ASPECT_RATIO
 
 
-#endif  // _SVG_CONFIG_H_
+#endif  // _SVG_CFG_H_

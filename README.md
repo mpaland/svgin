@@ -1,4 +1,4 @@
-# svgin - SVG in embedded systems
+# SVGIN - SVG IN Embedded Systems
 
 [![Release](https://img.shields.io/github/v/tag/mpaland/svgin?label=release&sort=semver)](https://github.com/mpaland/svgin/tags)
 [![CI](https://github.com/mpaland/svgin/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/mpaland/svgin/actions/workflows/ci.yml)
@@ -14,11 +14,10 @@
 [![Stars](https://img.shields.io/github/stars/mpaland/svgin.svg?style=social)](https://github.com/mpaland/svgin/stargazers)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-### An SVG renderer for microcontrollers: icons and graphics straight out of the flash to any display - one C++11 header, no heap, no float, from 4 KB of code
+### A SVG renderer for microcontrollers: Icons and graphics straight out of the flash to any display - one C++11 header, no heap, no float, from 5 KB of code
 
-**svgin** is a renderer for the static and secure subset of [SVG Tiny 1.2](https://www.w3.org/TR/SVGTiny12/) in the
-single header `svg.h`. Icons, symbols and graphics of a user interface are rendered directly out of the flash memory,
-with a few hundred bytes of RAM.
+**SVGIN** is a renderer for the static and secure subset of [SVG Tiny 1.2](https://www.w3.org/TR/SVGTiny12/) in a single header `svg.h`.  
+Icons, symbols and graphics of a user interface are rendered directly out of the flash memory, with a few hundred bytes of RAM.
 
 
 ## Highlights and Design Goals
@@ -27,18 +26,29 @@ with a few hundred bytes of RAM.
 - **No floating point**: 16.16 fixed point math only, no `float`, no `double`, no math library
 - **No library**: the object file refers to nothing but `memcpy`/`memset` which the compiler itself may create.
   No exceptions, no RTTI, no recursion
-- **No tree**: the document is a constant buffer (flash) which is rendered in document order, it is never copied
-  or modified
+- **No tree**: the document is a constant buffer (flash) which is rendered in document order, it is never copied or modified
 - **Anti aliased**: exact area coverage with 256 levels, nonzero and even-odd fill rule
-- **Complete geometry**: paths with all commands, basic shapes, transformations, strokes with all caps and joins,
-  dashes, linear and radial gradients, opacities, `use` and `switch`
-- **Small**: a switch for every feature, the profile for icons has about 20 KB of code. And a micro renderer
-  for filled icons in 4 to 5 KB
-- **Robust**: any input is rendered without a crash, an endless loop or an access outside of its buffers. A document
-  can't run code, load a resource or allocate memory. Fuzzed and tested with ASan and UBSan
-- **Tested**: with the complete W3C SVG Tiny 1.2 test suite, the pixels are the same with MSVC, GCC and clang
-- Simple output: only one function to draw a pixel is mandatory
+- **Complete geometry**: paths with all commands, basic shapes, transformations, strokes with all caps and joins, dashes, linear and radial gradients, opacities, `use` and `switch`
+- **Small**: a switch for every feature, the profile for icons has about 20 KB of code. And a micro renderer for filled icons in 5 KB
+- **Robust**: any input is rendered without a crash, an endless loop or an access outside of its buffers. A document can't run code, load a resource or allocate memory.
+- **Tested**: Fuzzed and tested with ASan and UBSan with the complete W3C SVG Tiny 1.2 test suite, the pixels are the same with MSVC, GCC and clang
+- Simple output: only one function to draw a pixel is mandatory, optional functions like `line` or `box` to speed up the output.
 - MIT license
+
+SVG icons are widely available and used all over the web. I wanted to use the same icons in my [VIC](https://github.com/mpaland/vic) library for a widget that can draw SVG icons.  
+So I looked around, which *tiny* and mature SVG rendering lib I could use out of the box. The result was rather disappointing: None! See the table below.
+All actual libs around need a heap, use floating-point math and have a huge memory footprint. Not acceptable for just drawing SVG-icons. So, work on SVGIN had been started.  
+
+| Library | Renders | Features | Needs | Code size |
+|---|---|---|---|---|
+| [nanoSVG](https://github.com/memononen/nanosvg) | Yes, anti aliased | Paths, shapes, transformations, strokes with dashes, gradients, `style` attribute. No `use`, no `switch` | Heap, float, math library, `sscanf` | 35 KB, plus float and math library |
+| [SVGirl](https://github.com/jserv/svgirl) | No, returns a list of paths | Paths, shapes, transformations, solid colors. Gradients are parsed, but not given out | Heap, float, math library | 38 KB, plus float, math library and a rasterizer |
+| [ThorVG](https://github.com/thorvg/thorvg) | Yes, anti aliased | SVG 1.1 static, Lottie animations, text, a vector graphics API | Heap, float, C++ library | 170 KB according to the project |
+| [LVGL](https://github.com/lvgl/lvgl) SVG | Yes, with ThorVG or a GPU | SVG Tiny 1.2 subset inside of LVGL widgets | Heap, float, LVGL and ThorVG or a GPU | LVGL plus ThorVG, more than 170 KB |
+| **SVGIN** | Yes, anti aliased | SVG Tiny 1.2 static: paths, shapes, transformations, strokes with dashes, gradients, `use`, `switch`, opacity | **Nothing**: no heap, no float, no library | 36 KB, icon profile 26 KB, micro profile **5 KB** |
+
+Code and constants measured with GCC 15 `-Os` for x86-64 for the libraries which build standalone, the same compiler for all of them. On a Cortex-M4 SVGIN is 38 KB, the icon profile 27 KB and the micro profile 4.9 KB (clang 21 `-Oz`).  
+nanoSVG and SVGirl need the float functions and the math library on top, which adds 10 to 30 KB on a microcontroller without a floating point unit.
 
 
 ## Usage
@@ -54,7 +64,7 @@ public:
   // color is ARGB, its alpha is the opacity of the pixel
   void pixel(std::int16_t x, std::int16_t y, svg::color_type color) override
   {
-    frame_buffer_blend(x, y, color);
+    frame_buffer_set(x, y, color);
   }
 };
 
@@ -81,8 +91,8 @@ document in pixel without drawing it. All `render()` functions take an optional 
 
 | Function | | |
 |---|---|---|
-| `pixel(x, y, color)` | mandatory | One pixel, the alpha of the color is the opacity of the paint multiplied by the coverage of the pixel |
-| `span(x0, x1, y, color)` | optional | Horizontal line of pixels with the same color, `x1` is included |
+| `pixel(x, y, color)` | **mandatory** | One pixel, the alpha of the color is the opacity of the paint multiplied by the coverage of the pixel |
+| `span(x0, x1, y, color)` | optional | *Horizontal* line of pixels with the same color, `x1` is included |
 | `box(rect, color)` | optional | Filled rectangle, right and bottom are outside |
 | `line()`, `circle()`, `disc()` | optional | Native shapes for hardware which draws them itself, enabled by `renderer::native_shapes()` |
 | `progress()` | optional | Called for every element, return false to stop the rendering. The place for a watchdog |
@@ -124,34 +134,14 @@ In short:
 | Rendered | `svg`, `g`, `defs`, `use`, `switch`, `a`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `linearGradient`, `radialGradient`, `stop`, `solidColor` |
 | Painting | Fill and stroke with color, gradient or `currentColor`, fill rule, all opacities, stroke width, caps, joins, miter limit, dashes, non scaling stroke, `viewport-fill` |
 | Structure | `viewBox`, `preserveAspectRatio`, units, `transform`, `display`, `visibility`, conditional processing, `style` attribute |
-| Skipped | Text and fonts (planned), images, animation, audio, video, metadata, unknown elements |
+| Skipped | Text and fonts, images, animation, audio, video, metadata, unknown elements |
 | Rejected | Scripts, external references, expansion of entities |
 
 
-## Other SVG Libraries
-
-There are good SVG renderers around, but they are made for systems with a heap and a floating point unit.
-svgin is the one which needs neither, and the only one which is tested with the W3C test suite on the pixel.
-
-| Library | Language | Renders | Heap | Float | Made for | Status (11/2026) | License |
-|---|---|---|---|---|---|---|---|
-| **svgin** | C++11, one header | Yes, own rasterizer | No | No | Microcontrollers | Active | MIT |
-| [nanoSVG](https://github.com/memononen/nanosvg) | C, two headers | Yes, own rasterizer | Yes | Yes | Desktop, games | Maintained, last commit 07/2026 | Zlib |
-| [LunaSVG](https://github.com/sammycage/lunasvg) | C++ | Yes, with PlutoVG | Yes | Yes | Desktop | Active | MIT |
-| [PlutoSVG](https://github.com/sammycage/plutosvg) | C | Yes, with PlutoVG | Yes | Yes | SVG fonts, emoji | Maintained, last commit 05/2026 | MIT |
-| [ThorVG](https://github.com/thorvg/thorvg) | C++ | Yes, vector engine with SVG and Lottie | Yes | Yes | Embedded Linux, larger MCUs | Active | MIT |
-| [LVGL](https://github.com/lvgl/lvgl) SVG | C | Yes, with ThorVG or a GPU | Yes | Yes | LVGL user interfaces | Active | MIT |
-| [resvg](https://github.com/linebender/resvg) | Rust | Yes, the most complete static SVG | Yes | Yes | Desktop, servers | Active | Apache-2.0 |
-| [svgren](https://github.com/cppfw/svgren) | C++ | Yes | Yes | Yes | Desktop | Active | MIT |
-| [SVGirl](https://github.com/jserv/svgirl) | C | No, parser for a list of paths | Yes | Yes | Embedded | Inactive, last commit 04/2024 | MIT |
-
-The status is the activity of the repository in November 2026.
-
 ## A Small Renderer
 
-The complete renderer is about 28 to 38 KB of code. A user interface with a set of icons needs far less, so every
-feature has a switch to remove it from the build. `SVG_PROFILE_ICON` sets the switches of all what icons normally
-don't have:
+The complete renderer is about 28 to 38 KB of code. A user interface with a set of icons needs far less, so every feature has a switch to remove it from the build.  
+`SVG_PROFILE_ICON` sets the switches of all what icons normally don't have:
 
 | Configuration | Code `-Os` | Code `-Oz` |
 |---|---|---|
@@ -162,23 +152,39 @@ don't have:
 | `SVG_PROFILE_MICRO`: an own small renderer for the filled paths of an icon | 5.9 KB | 4.9 KB |
 | ... and `SVG_DISABLE_SUPPORT_ARC` | 4.8 KB | 4.2 KB |
 
-Cortex-M4, clang 21, without the constants of 0.2 to 5.6 KB. An icon which needs only the features of a
-configuration is rendered with exactly the same pixels by all configurations of the complete renderer. All switches
-with their savings are listed in [doc/features.md](doc/features.md#compile-time-switches).
+Cortex-M4, clang 21, without the constants of 0.2 to 5.6 KB. An icon which needs only the features of a configuration is rendered with exactly the same pixels by all configurations of the complete renderer.  
+All switches with their savings are listed in [doc/features.md](doc/features.md#compile-time-switches).
 
 The micro profile is another renderer behind the same interface. It needs 100 bytes of RAM for an icon of 48 pixel
-and 0.9 KB of stack, and renders paths with a fill color, a fill rule and an opacity: no strokes, no shapes, no
-transformations. See [doc/features.md](doc/features.md#micro-profile) for what it takes.
+and 0.9 KB of stack, and renders paths with a fill color, a fill rule and an opacity: no strokes, no shapes, no transformations.  
+See [doc/features.md](doc/features.md#micro-profile) for what it takes.
+
+### Icon or micro profile?
+
+Both render icons. The difference is what an icon may contain:
+
+| | `SVG_PROFILE_ICON` | `SVG_PROFILE_MICRO` |
+|---|---|---|
+| Renderer | The complete renderer, reduced by switches | An own small renderer |
+| Code | 20 to 27 KB | 4 to 5 KB |
+| Elements | Paths, basic shapes, groups | Paths, groups |
+| Paint | Fill and stroke with one color | Fill with one color |
+| Transformations | Yes | No |
+| Icons | As they come, also stroked line icons with circles and transformations | Filled paths, or icons prepared once |
+
+Many icon sets are drawn with filled paths only, these render with the micro profile as they are. Icons with strokes, 
+basic shapes or transformations are prepared once for it: an optimizer like [SVGO](https://github.com/svg/svgo) converts
+shapes and transformations into paths, the drawing program converts strokes into outlines. If the icons can't be prepared, take the icon profile. Anything which a profile can't render is left out, the rest of the icon is drawn.
 
 
 ## Configuration
 
-All settings are optional. Define them globally, or define `SVG_INCLUDE_CONFIG_H` and set them in a file `svg_config.h`,
-see [svg_config_template.h](svg_config_template.h).
+All settings are optional. Define them globally, or define `SVG_INCLUDE_CONFIG_H` and set them in a file `svg_cfg.h`,
+see [svg_cfg_template.h](svg_cfg_template.h).
 
 | Define | Default | |
 |---|---|---|
-| `SVG_INCLUDE_CONFIG_H` | - | Include `svg_config.h` |
+| `SVG_INCLUDE_CONFIG_H` | - | Include `svg_cfg.h` |
 | `SVG_PROFILE_ICON` | - | Small renderer for icons |
 | `SVG_PROFILE_MICRO` | - | Smallest renderer for filled icons |
 | `SVG_DISABLE_SUPPORT_...` | - | Remove a feature, see [doc/features.md](doc/features.md#compile-time-switches) |
@@ -202,8 +208,7 @@ target_link_libraries(firmware PRIVATE svg::svg)
 
 ## Test Suite
 
-The tests are written with [Catch](https://github.com/catchorg/Catch2) and need the
-[W3C SVG Tiny 1.2 test suite](https://www.w3.org/Graphics/SVG/Test/20080912/), which is fetched once by a script:
+The tests are written with [Catch](https://github.com/catchorg/Catch2) and need the [W3C SVG Tiny 1.2 test suite](https://www.w3.org/Graphics/SVG/Test/20080912/), which is fetched once by a script:
 
 ```
 python -I tools/w3c_fetch.py
@@ -227,4 +232,4 @@ ctest --test-dir build
 
 ## License
 
-svgin is written by Marco Paland and licensed under the [MIT license](LICENSE).
+SVGIN is developed by Marco Paland and licensed under the [MIT license](LICENSE).

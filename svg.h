@@ -47,10 +47,10 @@
 
 
 // define this globally (e.g. gcc -DSVG_INCLUDE_CONFIG_H ...) to include the
-// svg_config.h header file
+// svg_cfg.h header file
 // default: undefined
 #ifdef SVG_INCLUDE_CONFIG_H
-#include "svg_config.h"
+#include "svg_cfg.h"
 #endif
 
 
@@ -107,14 +107,16 @@
 // micro profile: define this for the smallest renderer, which has 4 to 5 KB of code. It renders the
 // filled paths of an icon and nothing else: the elements svg, g and path with a fill color, fill rule and
 // opacity. No strokes, no basic shapes, no transformations, no gradients and no style attribute, see
-// the class micro. Of the switches below only the ones for arcs, color names and anti aliasing have an effect
+// the class micro. Of the switches below only the ones for arcs, color names and anti aliasing have an effect.
+// Icons with strokes, shapes or transformations need the icon profile below, or are converted once into
+// filled paths (e.g. by SVGO and an outline of the strokes)
 // default: undefined
 
 
-// profile for small icons: define this to disable all what icons normally don't use, these are the
-// switches below which are marked with 'icon profile: disabled'. Paths, basic shapes, groups and
-// transformations with fills and strokes of one color are left, this is about half of the code.
-// The other switches can be set in addition, like SVG_DISABLE_SUPPORT_STROKE for filled icons
+// profile for small icons: the complete renderer, but without all what icons normally don't use: the
+// switches below which are marked with 'icon profile: disabled'. It renders icons as they come, also
+// stroked line icons with circles and transformations, in 20 to 27 KB of code: paths, basic shapes,
+// groups and transformations with fills and strokes of one color are left. The other switches can be set in addition, like SVG_DISABLE_SUPPORT_STROKE for filled icons
 // default: undefined
 
 
